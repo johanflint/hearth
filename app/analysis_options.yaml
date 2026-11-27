@@ -21,6 +21,9 @@ analyzer:
     - macos/**
     - linux/**
 
+formatter:
+  page_width: 100
+
 linter:
   rules:
     # Types and errors
