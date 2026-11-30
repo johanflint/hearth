@@ -1,30 +1,30 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hearth_app/home_page.dart';
+import 'package:hearth_app/main.dart';
+import 'package:hearth_app/widgets/hearth_wordmark.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'package:hearth_app/main.dart';
-
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  testWidgets('shows the wordmark in the app bar of the home page', (tester) async {
+    await tester.pumpWidget(const App());
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+    expect(find.byType(HomePage), findsOneWidget);
+    expect(
+      find.descendant(of: find.byType(AppBar), matching: find.byType(HearthWordmark)),
+      findsOneWidget,
+    );
+    expect(find.text('hearth'), findsOneWidget);
+  });
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
+  testWidgets('follows the system brightness', (tester) async {
+    addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+    await tester.pumpWidget(const App());
+    expect(Theme.of(tester.element(find.byType(HomePage))).brightness, Brightness.dark);
+
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
+    await tester.pumpAndSettle(); // The theme change is animated
+    expect(Theme.of(tester.element(find.byType(HomePage))).brightness, Brightness.light);
   });
 }
