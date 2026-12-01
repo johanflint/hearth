@@ -1,7 +1,11 @@
 import 'dart:developer' as developer;
 
 import 'package:flutter/foundation.dart';
-import 'package:hearth_app/home_page.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:hearth_app/core/device_repository.dart';
+import 'package:hearth_app/core/hearth_client.dart';
+import 'package:hearth_app/features/devices/devices_bloc.dart';
+import 'package:hearth_app/features/devices/devices_page.dart';
 import 'package:hearth_app/theme/hearth_theme.dart';
 import 'package:logging/logging.dart';
 import 'package:material_ui/material_ui.dart';
@@ -19,11 +23,18 @@ void main() {
     ),
   );
 
-  runApp(const App());
+  final client = HearthClient(
+    baseUrl: Uri.parse(const String.fromEnvironment('HEARTH_URL')),
+    token: const String.fromEnvironment('HEARTH_TOKEN'),
+  );
+
+  runApp(App(deviceRepository: DeviceRepository(client)));
 }
 
 class App extends StatelessWidget {
-  const App({super.key});
+  const App({super.key, required this.deviceRepository});
+
+  final DeviceRepository deviceRepository;
 
   @override
   Widget build(BuildContext context) {
@@ -31,7 +42,13 @@ class App extends StatelessWidget {
       title: 'Hearth',
       theme: hearthTheme(Brightness.light),
       darkTheme: hearthTheme(Brightness.dark),
-      home: const HomePage(),
+      home: RepositoryProvider.value(
+        value: deviceRepository,
+        child: BlocProvider(
+          create: (context) => DevicesBloc(context.read())..add(const DevicesStarted()),
+          child: const DevicesPage(),
+        ),
+      ),
     );
   }
 }
