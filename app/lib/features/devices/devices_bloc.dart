@@ -1,0 +1,65 @@
+import 'dart:async';
+
+import 'package:flutter/widgets.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:hearth_app/core/device_repository.dart';
+import 'package:hearth_app/domain/device.dart';
+
+class DevicesBloc extends Bloc<DevicesEvent, DevicesState> {
+  DevicesBloc(this._repository, {this.retryDelay = const Duration(seconds: 3)})
+    : super(const DevicesState()) {
+    on<DevicesStarted>(_onStarted);
+  }
+
+  final DeviceRepository _repository;
+  final Duration retryDelay;
+  final _closing = Completer<void>();
+
+  @override
+  Future<void> close() {
+    // Wakes a pending retry delay, closing waits for the event handler to finish
+    if (!_closing.isCompleted) {
+      _closing.complete();
+    }
+    return super.close();
+  }
+
+  Future<void> _onStarted(DevicesStarted event, Emitter<DevicesState> emit) async {
+    while (!emit.isDone) {
+      try {
+        await emit.forEach(
+          _repository.watch(),
+          onData: (devices) => DevicesState(status: .live, devices: devices),
+        );
+      } on Exception catch (error, stackTrace) {
+        addError(error, stackTrace);
+      }
+
+      if (emit.isDone) {
+        return;
+      }
+
+      // Keep showing the last known devices; the server sends a fresh snapshot on reconnect
+      emit(DevicesState(status: .reconnecting, devices: state.devices));
+      await Future.any([Future<void>.delayed(retryDelay), _closing.future]);
+    }
+  }
+}
+
+sealed class DevicesEvent {
+  const DevicesEvent();
+}
+
+final class DevicesStarted extends DevicesEvent {
+  const DevicesStarted();
+}
+
+enum ConnectionStatus { connecting, live, reconnecting }
+
+@immutable
+class DevicesState {
+  const DevicesState({this.status = .connecting, this.devices = const {}});
+
+  final ConnectionStatus status;
+  final Map<String, Device> devices;
+}

@@ -22,6 +22,17 @@ class Device {
   final String name;
   final bool claimable;
   final Map<String, Property> properties;
+
+  Device withProperty(Property property) => Device(
+    id: id,
+    type: type,
+    manufacturer: manufacturer,
+    modelId: modelId,
+    productName: productName,
+    name: name,
+    claimable: claimable,
+    properties: {...properties, property.name: property},
+  );
 }
 
 enum DeviceType { light, motionSensor, remote, contactSensor, smartSwitch, presenceSensor, unknown }
