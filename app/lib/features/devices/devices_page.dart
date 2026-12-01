@@ -42,17 +42,39 @@ class _Header extends StatelessWidget {
       spacing: Spacing.xs,
       children: [
         Semantics(header: true, child: Text('Devices', style: theme.textTheme.headlineLarge)),
-        BlocSelector<DevicesBloc, DevicesState, (ConnectionStatus, int)>(
-          selector: (state) => (state.status, state.devices.length),
+        BlocSelector<DevicesBloc, DevicesState, (ConnectionStatus, int, int)>(
+          selector: (state) => (state.status, state.devices.length, state.disconnectedCount),
           builder: (context, selected) {
-            final (status, count) = selected;
-            final devices = count == 1 ? '1 device' : '$count devices';
-            final (text, color) = switch (status) {
-              .connecting => ('Connecting…', theme.colorScheme.onSurfaceVariant),
-              .live => (devices, theme.colorScheme.onSurfaceVariant),
-              .reconnecting => ('$devices · reconnecting…', colors.warning),
+            final (status, deviceCount, disconnectedCount) = selected;
+            final scheme = theme.colorScheme;
+
+            final devices = deviceCount == 1 ? '1 device' : '$deviceCount devices';
+            final spans = switch (status) {
+              .connecting => [const TextSpan(text: 'Connecting…')],
+              .live => [
+                TextSpan(text: devices),
+                if (disconnectedCount > 0) ...[
+                  const TextSpan(text: ' · '),
+                  TextSpan(
+                    text: '$disconnectedCount unreachable',
+                    style: TextStyle(color: scheme.error),
+                  ),
+                ],
+              ],
+              .reconnecting => [
+                TextSpan(text: devices),
+                const TextSpan(text: ' · '),
+                TextSpan(
+                  text: 'reconnecting…',
+                  style: TextStyle(color: colors.warning),
+                ),
+              ],
             };
-            return Text(text, style: theme.textTheme.bodyLarge?.copyWith(color: color));
+
+            return Text.rich(
+              TextSpan(children: spans),
+              style: theme.textTheme.bodyLarge?.copyWith(color: scheme.onSurfaceVariant),
+            );
           },
         ),
       ],

@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:hearth_app/core/device_repository.dart';
 import 'package:hearth_app/domain/device.dart';
+import 'package:hearth_app/domain/property_key.dart';
 
 class DevicesBloc extends Bloc<DevicesEvent, DevicesState> {
   DevicesBloc(this._repository, {this.retryDelay = const Duration(seconds: 3)})
@@ -62,4 +63,7 @@ class DevicesState {
 
   final ConnectionStatus status;
   final Map<String, Device> devices;
+
+  int get disconnectedCount =>
+      devices.values.where((device) => device.connectivity == .disconnected).length;
 }
