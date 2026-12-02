@@ -48,26 +48,37 @@ final class HearthClient {
               sink.addError(TimeoutException('No data from the server for $idleTimeout')),
         );
 
-    // Parses the stream according to https://html.spec.whatwg.org/multipage/server-sent-events.html
+    // Delegating with yield* passes a cancel straight on to the connection. An await for loop would
+    // only notice it at the next event, which can be 45 seconds away.
     try {
-      String? name;
-      final data = <String>[];
-      await for (final line in lines) {
+      yield* lines.transform(_sseParser());
+    } finally {
+      _log.info('Disconnected');
+    }
+  }
+
+  // Parses the stream according to https://html.spec.whatwg.org/multipage/server-sent-events.html
+  StreamTransformer<String, DeviceEvent> _sseParser() {
+    String? name;
+    final data = <String>[];
+
+    return StreamTransformer.fromHandlers(
+      handleData: (line, sink) {
         if (line.isEmpty) {
           if (name != null || data.isNotEmpty) {
             final event = _parseEvent(name ?? 'message', data.join('\n'));
             if (event != null) {
-              yield event;
+              sink.add(event);
             }
           }
           name = null;
           data.clear();
-          continue;
+          return;
         }
 
         final colon = line.indexOf(':');
         if (colon == 0) {
-          continue; // A keep-alive comment
+          return; // A keep-alive comment
         }
 
         // Per the spec a line without a colon is a field with an empty value, and only a single
@@ -80,10 +91,8 @@ final class HearthClient {
           case 'data':
             data.add(value);
         }
-      }
-    } finally {
-      _log.info('Disconnected');
-    }
+      },
+    );
   }
 
   Map<String, String> get _headers => {'Authorization': 'Bearer $token'};

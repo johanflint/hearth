@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -117,6 +118,23 @@ void main() {
       final repository = repositoryFor(const Stream.empty());
 
       expect(await repository.watch().toList(), isEmpty);
+    });
+
+    test('closes the connection when cancelled while idle', () async {
+      final released = Completer<void>();
+      final body = StreamController<String>(onCancel: released.complete);
+      addTearDown(body.close);
+      final repository = repositoryFor(body.stream);
+      final emitted = Completer<void>();
+
+      final subscription = repository.watch().listen((_) => emitted.complete());
+      body.add(snapshotOf(['a']));
+      await emitted.future;
+      await Future<void>.delayed(Duration.zero); // Let it go back to waiting for the next event
+      unawaited(subscription.cancel());
+
+      // Without the fix this only completes at the next event, so it times out
+      await released.future.timeout(const Duration(seconds: 1));
     });
 
     test('ends with the error when the connection fails', () async {
