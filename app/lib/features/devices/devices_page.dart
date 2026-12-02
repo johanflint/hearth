@@ -97,8 +97,8 @@ class _DeviceList extends StatelessWidget {
       child: Card(
         margin: EdgeInsets.zero,
         clipBehavior: Clip.antiAlias,
-        child: BlocSelector<DevicesBloc, DevicesState, (ConnectionStatus, List<Device>)>(
-          selector: (state) => (state.status, state.devices.values.toList()),
+        child: BlocSelector<DevicesBloc, DevicesState, (ConnectionStatus, Map<String, Device>)>(
+          selector: (state) => (state.status, state.devices),
           builder: (context, selected) {
             final (status, devices) = selected;
             final filteredDevices = devices.values
