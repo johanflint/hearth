@@ -63,7 +63,13 @@ void main() {
     await pumpApp(tester, repositoryWith([]));
 
     expect(find.byType(DevicesPage), findsOneWidget);
-    expect(find.text('Devices'), findsOneWidget);
+    final headline = Theme.of(tester.element(find.byType(DevicesPage))).textTheme.headlineLarge;
+    expect(
+      find.byWidgetPredicate(
+        (widget) => widget is Text && widget.data == 'Devices' && widget.style == headline,
+      ),
+      findsOneWidget,
+    );
 
     await unmountApp(tester);
   });

@@ -1,7 +1,10 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:hearth_app/domain/device.dart';
+import 'package:hearth_app/features/devices/device_tile.dart';
 import 'package:hearth_app/features/devices/devices_bloc.dart';
+import 'package:hearth_app/theme/dimensions.dart';
 import 'package:hearth_app/theme/hearth_colors.dart';
-import 'package:hearth_app/theme/spacing.dart';
+import 'package:hearth_app/widgets/section.dart';
 import 'package:material_ui/material_ui.dart';
 
 class DevicesPage extends StatelessWidget {
@@ -19,7 +22,7 @@ class DevicesPage extends StatelessWidget {
               child: const Column(
                 crossAxisAlignment: .stretch,
                 spacing: Spacing.xl,
-                children: [_Header()],
+                children: [_Header(), _DeviceList()],
               ),
             ),
           ),
@@ -78,6 +81,38 @@ class _Header extends StatelessWidget {
           },
         ),
       ],
+    );
+  }
+}
+
+class _DeviceList extends StatelessWidget {
+  const _DeviceList();
+
+  @override
+  Widget build(BuildContext context) {
+    return Section(
+      title: 'Devices',
+      child: Card(
+        margin: EdgeInsets.zero,
+        clipBehavior: Clip.antiAlias,
+        child: BlocSelector<DevicesBloc, DevicesState, (ConnectionStatus, List<Device>)>(
+          selector: (state) => (state.status, state.devices.values.toList()),
+          builder: (context, selected) {
+            final (status, devices) = selected;
+            final filteredDevices = devices.where((device) => device.type == .light).toList();
+
+            return Column(
+              children: [
+                for (final (index, device) in filteredDevices.indexed) ...[
+                  if (index > 0)
+                    const Divider(height: 1, indent: Spacing.lg, endIndent: Spacing.lg),
+                  DeviceTile(device, key: Key(device.id)),
+                ],
+              ],
+            );
+          },
+        ),
+      ),
     );
   }
 }

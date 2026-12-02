@@ -1,3 +1,4 @@
+import 'package:hearth_app/theme/dimensions.dart';
 import 'package:hearth_app/theme/hearth_colors.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -82,7 +83,7 @@ ThemeData hearthTheme(Brightness brightness) {
     labelSmall: tabular(sans.labelSmall),
   );
 
-  final buttonShape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(12));
+  final buttonShape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.control));
   const buttonPadding = EdgeInsets.symmetric(horizontal: 16, vertical: 10);
   // Material's 12% / 38% disabled convention, from the warm onSurface so it isn't grey
   final disabledFill = scheme.onSurface.withValues(alpha: 0.12);
@@ -105,7 +106,7 @@ ThemeData hearthTheme(Brightness brightness) {
       elevation: 0,
       margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(Radii.card),
         side: BorderSide(color: scheme.outlineVariant),
       ),
     ),
@@ -116,7 +117,7 @@ ThemeData hearthTheme(Brightness brightness) {
       secondaryLabelStyle: text.labelLarge?.copyWith(fontSize: 14, color: scheme.onPrimary),
       showCheckmark: false,
       side: BorderSide.none,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      shape: const StadiumBorder(),
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
       elevation: 0,
       pressElevation: 0,

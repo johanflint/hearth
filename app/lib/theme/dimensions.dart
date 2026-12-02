@@ -24,3 +24,9 @@ abstract final class Layout {
   /// Keeps lines readable on tablets and desktop.
   static const double contentMaxWidth = 640;
 }
+
+abstract final class Radii {
+  static const double control = 12;
+  static const double card = 16;
+  static const double cardLarge = 22;
+}
