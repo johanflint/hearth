@@ -8,14 +8,15 @@ import 'package:hearth_app/theme/hearth_colors.dart';
 import 'package:material_ui/material_ui.dart';
 
 class DeviceTile extends StatelessWidget {
-  const DeviceTile(this.device, {super.key});
+  const DeviceTile(this.device, {required this.now, super.key});
 
   final Device device;
+  final DateTime now;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final model = summarize(device);
+    final model = summarize(device, now: now);
     final tint = model.tint;
 
     return DeviceRow(

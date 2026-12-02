@@ -1,3 +1,4 @@
+import 'package:clock/clock.dart' show clock;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/property.dart';
@@ -5,6 +6,7 @@ import 'package:hearth_app/features/devices/device_tile.dart';
 import 'package:hearth_app/features/devices/light_color.dart';
 import 'package:hearth_app/theme/hearth_colors.dart';
 import 'package:hearth_app/theme/hearth_theme.dart';
+import 'package:hearth_app/widgets/clock.dart';
 import 'package:material_ui/material_ui.dart' hide ColorProperty;
 
 Device lightWith({String? connectivity, bool? on, ({double x, double y})? xy}) => Device(
@@ -30,6 +32,27 @@ Device lightWith({String? connectivity, bool? on, ({double x, double y})? xy}) =
   },
 );
 
+final now = DateTime.utc(2026, 12, 2, 20);
+
+Device motionSensorWith({required DateTime lastChanged}) => Device(
+  id: 'sensor-1',
+  type: .motionSensor,
+  manufacturer: 'Signify',
+  modelId: 'SML001',
+  productName: 'Hue motion sensor',
+  name: 'Hallway sensor',
+  claimable: false,
+  properties: {
+    'motion': const BooleanProperty(name: 'motion', type: .motion, readonly: true, value: true),
+    'motionLastChanged': DateTimeProperty(
+      name: 'motionLastChanged',
+      type: .motionLastChanged,
+      readonly: true,
+      value: lastChanged,
+    ),
+  },
+);
+
 void main() {
   group('DeviceTile connectivity dot', () {
     final theme = hearthTheme(.light);
@@ -39,7 +62,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: theme,
-          home: Scaffold(body: DeviceTile(device)),
+          home: Scaffold(body: DeviceTile(device, now: now)),
         ),
       );
 
@@ -88,7 +111,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: theme,
-          home: Scaffold(body: DeviceTile(device)),
+          home: Scaffold(body: DeviceTile(device, now: now)),
         ),
       );
 
@@ -113,5 +136,22 @@ void main() {
 
       expect(color, theme.colorScheme.primary);
     });
+  });
+
+  testWidgets('DeviceTile in a Clock keeps the time since motion current', (tester) async {
+    final sensor = motionSensorWith(lastChanged: clock.minutesAgo(1));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: hearthTheme(.light),
+        home: Scaffold(
+          body: Clock(builder: (context, now) => DeviceTile(sensor, now: now)),
+        ),
+      ),
+    );
+    expect(find.text('Motion · 1 min ago'), findsOneWidget);
+
+    await tester.pump(const Duration(minutes: 1));
+
+    expect(find.text('Motion · 2 min ago'), findsOneWidget);
   });
 }

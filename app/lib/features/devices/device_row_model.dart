@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/property.dart';
 import 'package:hearth_app/domain/property_key.dart';
+import 'package:hearth_app/features/devices/date_time_extension.dart';
 import 'package:hearth_app/features/devices/light_color.dart';
 import 'package:hearth_app/features/devices/unit_extension.dart';
 import 'package:material_ui/material_ui.dart';
@@ -39,8 +40,14 @@ final class NoTrailing extends RowTrailing {
   const NoTrailing();
 }
 
-DeviceRowModel summarize(Device device) {
-  return _light(device);
+const Set<DeviceType> supportedDeviceTypes = {.light, .motionSensor};
+
+DeviceRowModel summarize(Device device, {required DateTime now}) {
+  return switch (device.type) {
+    .light => _light(device),
+    .motionSensor => _motionSensor(device, now),
+    _ => throw ArgumentError.value(device.type, 'device.type', 'Not supported'),
+  };
 }
 
 DeviceRowModel _light(Device device) {
@@ -83,3 +90,30 @@ String? _lightLabel(Color? lampColor, double? kelvin) => switch ((lampColor, kel
   (null, final kelvin?) => colorTemperatureLabel(kelvin),
   _ => null,
 };
+
+DeviceRowModel _motionSensor(Device device, DateTime now) {
+  final connectivity = device.connectivity;
+  final batteryState = device.property(PropertyKeys.batteryState)?.value;
+  final batteryLevel = device.property(PropertyKeys.batteryLevel)?.value;
+  final motion = connectivity == .disconnected ? null : device.property(PropertyKeys.motion)?.value;
+  final motionLastChanged = device.property(PropertyKeys.motionLastChanged)?.value;
+  final since = switch (motionLastChanged) {
+    final lastChanged? => ' · ${lastChanged.timeAgo(now)}',
+    null => '',
+  };
+
+  return DeviceRowModel(
+    icon: motion == true ? Icons.directions_run_outlined : Icons.directions_walk_outlined,
+    name: device.name,
+    connectivity: connectivity,
+    status: switch ((connectivity, batteryState, motion)) {
+      (.disconnected, _, _) => 'Unreachable',
+      (.issues, _, _) => 'Connection issues',
+      (_, 'critical' || 'low', _) =>
+        'Battery $batteryState${batteryLevel == null ? '' : ' · ${batteryLevel.round()}%'}',
+      (_, _, true) => 'Motion$since',
+      (_, _, false) => 'No motion$since',
+      (_, _, null) => 'No reading',
+    },
+  );
+}

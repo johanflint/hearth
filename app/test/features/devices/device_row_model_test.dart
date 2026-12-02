@@ -3,11 +3,14 @@ import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/property.dart';
 import 'package:hearth_app/domain/property_key.dart';
 import 'package:hearth_app/features/devices/device_row_model.dart';
+import 'package:material_ui/material_ui.dart' hide ColorProperty;
 
 // Points on and off the black body curve
 const warmWhiteXy = (x: 0.4599, y: 0.4106); // 2700 K
 const redXy = (x: 0.675, y: 0.322);
 const neutralXy = (x: 0.3127, y: 0.3290); // D65, renders as white
+
+final now = DateTime.utc(2026, 12, 2, 20);
 
 Device lightWith({
   bool? on,
@@ -54,59 +57,110 @@ Device lightWith({
   },
 );
 
+Device motionSensorWith({
+  bool? motion,
+  String? connectivity,
+  DateTime? lastChanged,
+  String? batteryState,
+  double? batteryLevel,
+}) => Device(
+  id: 'sensor-1',
+  type: .motionSensor,
+  manufacturer: 'Signify',
+  modelId: 'SML001',
+  productName: 'Hue motion sensor',
+  name: 'Hallway sensor',
+  claimable: false,
+  properties: {
+    if (motion != null)
+      'motion': BooleanProperty(name: 'motion', type: .motion, readonly: true, value: motion),
+    if (connectivity != null)
+      'connectivity': EnumValueProperty(
+        name: 'connectivity',
+        type: .connectivity,
+        readonly: true,
+        value: connectivity,
+        allowedValues: const ['connected', 'issues', 'disconnected', 'unknown'],
+      ),
+    if (lastChanged != null)
+      'motionLastChanged': DateTimeProperty(
+        name: 'motionLastChanged',
+        type: .motionLastChanged,
+        readonly: true,
+        value: lastChanged,
+      ),
+    if (batteryState != null)
+      'batteryState': EnumValueProperty(
+        name: 'batteryState',
+        type: .batteryState,
+        readonly: true,
+        value: batteryState,
+        allowedValues: const ['normal', 'low', 'critical'],
+      ),
+    if (batteryLevel != null)
+      'batteryLevel': NumberProperty(
+        name: 'batteryLevel',
+        type: .batteryLevel,
+        readonly: true,
+        unit: .percentage,
+        value: batteryLevel,
+      ),
+  },
+);
+
 void main() {
   group('summarize a light', () {
     test('takes the name and connectivity from the device', () {
-      final model = summarize(lightWith(on: true, connectivity: 'issues'));
+      final model = summarize(lightWith(on: true, connectivity: 'issues'), now: now);
 
       expect(model.name, 'OmniGlow');
       expect(model.connectivity, Connectivity.issues);
     });
 
     test('is on and lit when connected and on', () {
-      final model = summarize(lightWith(on: true, connectivity: 'connected'));
+      final model = summarize(lightWith(on: true, connectivity: 'connected'), now: now);
 
       expect(model.status, 'On');
       expect(model.lit, isTrue);
     });
 
     test('is off and unlit when connected and off', () {
-      final model = summarize(lightWith(on: false, connectivity: 'connected'));
+      final model = summarize(lightWith(on: false, connectivity: 'connected'), now: now);
 
       expect(model.status, 'Off');
       expect(model.lit, isFalse);
     });
 
     test('is off and unlit when the device does not report on', () {
-      final model = summarize(lightWith(connectivity: 'connected'));
+      final model = summarize(lightWith(connectivity: 'connected'), now: now);
 
       expect(model.status, 'Off');
       expect(model.lit, isFalse);
     });
 
     test('is unreachable and unlit when disconnected, even if last known on', () {
-      final model = summarize(lightWith(on: true, connectivity: 'disconnected'));
+      final model = summarize(lightWith(on: true, connectivity: 'disconnected'), now: now);
 
       expect(model.status, 'Unreachable');
       expect(model.lit, isFalse);
     });
 
     test('reports connection issues but stays lit when on', () {
-      final model = summarize(lightWith(on: true, connectivity: 'issues'));
+      final model = summarize(lightWith(on: true, connectivity: 'issues'), now: now);
 
       expect(model.status, 'Connection issues');
       expect(model.lit, isTrue);
     });
 
     test('reports connection issues and is unlit when off', () {
-      final model = summarize(lightWith(on: false, connectivity: 'issues'));
+      final model = summarize(lightWith(on: false, connectivity: 'issues'), now: now);
 
       expect(model.status, 'Connection issues');
       expect(model.lit, isFalse);
     });
 
     test('shows the on state when connectivity is unknown', () {
-      final model = summarize(lightWith(on: true));
+      final model = summarize(lightWith(on: true), now: now);
 
       expect(model.connectivity, Connectivity.unknown);
       expect(model.status, 'On');
@@ -124,6 +178,7 @@ void main() {
             kelvin: kelvin,
             xy: xy,
           ),
+          now: now,
         );
 
     test('shows the brightness and colour temperature of white light', () {
@@ -177,7 +232,7 @@ void main() {
         ),
       );
 
-      expect(summarize(device).status, 'warm white');
+      expect(summarize(device, now: now).status, 'warm white');
     });
 
     test('shows on for a pale colour without other details', () {
@@ -194,15 +249,178 @@ void main() {
     test('hides the details when off', () {
       final model = summarize(
         lightWith(on: false, connectivity: 'connected', brightness: 72, kelvin: 2700),
+        now: now,
       );
 
       expect(model.status, 'Off');
     });
 
     test('hides the details when unreachable', () {
-      final model = summarize(lightWith(on: true, connectivity: 'disconnected', brightness: 72));
+      final model = summarize(
+        lightWith(on: true, connectivity: 'disconnected', brightness: 72),
+        now: now,
+      );
 
       expect(model.status, 'Unreachable');
+    });
+  });
+
+  group('summarize a motion sensor', () {
+    test('takes the name and connectivity from the device', () {
+      final model = summarize(motionSensorWith(motion: false, connectivity: 'issues'), now: now);
+
+      expect(model.name, 'Hallway sensor');
+      expect(model.connectivity, Connectivity.issues);
+    });
+
+    test('shows a running figure when it detects motion', () {
+      final model = summarize(motionSensorWith(motion: true, connectivity: 'connected'), now: now);
+
+      expect(model.status, 'Motion');
+      expect(model.icon, Icons.directions_run_outlined);
+    });
+
+    test('shows a walking figure without motion', () {
+      final model = summarize(motionSensorWith(motion: false, connectivity: 'connected'), now: now);
+
+      expect(model.status, 'No motion');
+      expect(model.icon, Icons.directions_walk_outlined);
+    });
+
+    test('is never lit', () {
+      expect(
+        summarize(motionSensorWith(motion: true, connectivity: 'connected'), now: now).lit,
+        isFalse,
+      );
+    });
+
+    test('is unreachable when disconnected without a reading', () {
+      expect(
+        summarize(motionSensorWith(connectivity: 'disconnected'), now: now).status,
+        'Unreachable',
+      );
+    });
+
+    test('is unreachable when disconnected, even if it last saw motion', () {
+      final model = summarize(
+        motionSensorWith(motion: true, connectivity: 'disconnected'),
+        now: now,
+      );
+
+      expect(model.status, 'Unreachable');
+      expect(model.icon, Icons.directions_walk_outlined);
+    });
+
+    test('reports connection issues over its last reading', () {
+      final model = summarize(motionSensorWith(motion: false, connectivity: 'issues'), now: now);
+
+      expect(model.status, 'Connection issues');
+    });
+  });
+
+  group('summarize when a motion sensor last changed', () {
+    final twoMinutesAgo = now.subtract(const Duration(minutes: 2));
+
+    test('adds how long ago it detected motion', () {
+      final sensor = motionSensorWith(
+        motion: true,
+        connectivity: 'connected',
+        lastChanged: twoMinutesAgo,
+      );
+
+      expect(summarize(sensor, now: now).status, 'Motion · 2 min ago');
+    });
+
+    test('adds how long it has been clear', () {
+      final sensor = motionSensorWith(
+        motion: false,
+        connectivity: 'connected',
+        lastChanged: twoMinutesAgo,
+      );
+
+      expect(summarize(sensor, now: now).status, 'No motion · 2 min ago');
+    });
+
+    test('leaves the time out when it never changed', () {
+      final sensor = motionSensorWith(motion: true, connectivity: 'connected');
+
+      expect(summarize(sensor, now: now).status, 'Motion');
+    });
+
+    test('leaves the time out without a reading', () {
+      final sensor = motionSensorWith(connectivity: 'connected', lastChanged: twoMinutesAgo);
+
+      expect(summarize(sensor, now: now).status, 'No reading');
+    });
+
+    test('leaves the time out when unreachable', () {
+      final sensor = motionSensorWith(
+        motion: true,
+        connectivity: 'disconnected',
+        lastChanged: twoMinutesAgo,
+      );
+
+      expect(summarize(sensor, now: now).status, 'Unreachable');
+    });
+  });
+
+  group('summarize the battery of a motion sensor', () {
+    String statusOf({
+      String connectivity = 'connected',
+      String? batteryState,
+      double? batteryLevel,
+    }) => summarize(
+      motionSensorWith(
+        motion: true,
+        connectivity: connectivity,
+        batteryState: batteryState,
+        batteryLevel: batteryLevel,
+      ),
+      now: now,
+    ).status;
+
+    test('warns about a low battery over the motion reading', () {
+      expect(statusOf(batteryState: 'low', batteryLevel: 12), 'Battery low · 12%');
+    });
+
+    test('warns about a critical battery', () {
+      expect(statusOf(batteryState: 'critical', batteryLevel: 1), 'Battery critical · 1%');
+    });
+
+    test('rounds the battery level', () {
+      expect(statusOf(batteryState: 'low', batteryLevel: 12.6), 'Battery low · 13%');
+    });
+
+    test('leaves the level out when it is unknown', () {
+      expect(statusOf(batteryState: 'low'), 'Battery low');
+    });
+
+    test('shows the motion reading when the battery is normal', () {
+      expect(statusOf(batteryState: 'normal', batteryLevel: 85), 'Motion');
+    });
+
+    test('shows the motion reading without a battery state, even at a low level', () {
+      expect(statusOf(batteryLevel: 5), 'Motion');
+    });
+
+    test('is unreachable over a low battery', () {
+      expect(
+        statusOf(connectivity: 'disconnected', batteryState: 'low', batteryLevel: 12),
+        'Unreachable',
+      );
+    });
+
+    test('reports connection issues over a low battery', () {
+      expect(
+        statusOf(connectivity: 'issues', batteryState: 'low', batteryLevel: 12),
+        'Connection issues',
+      );
+    });
+
+    test('keeps showing motion in the icon while warning about the battery', () {
+      final sensor = motionSensorWith(motion: true, connectivity: 'connected', batteryState: 'low');
+
+      expect(summarize(sensor, now: now).icon, Icons.directions_run_outlined);
     });
   });
 }
