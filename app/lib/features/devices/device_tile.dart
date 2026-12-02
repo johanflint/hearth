@@ -2,6 +2,7 @@ import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/property_key.dart';
 import 'package:hearth_app/features/devices/device_row.dart';
 import 'package:hearth_app/features/devices/device_row_model.dart';
+import 'package:hearth_app/features/devices/light_color.dart';
 import 'package:hearth_app/features/devices/status_line.dart';
 import 'package:hearth_app/theme/hearth_colors.dart';
 import 'package:material_ui/material_ui.dart';
@@ -15,10 +16,11 @@ class DeviceTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final model = summarize(device);
+    final tint = model.tint;
 
     return DeviceRow(
       icon: model.icon,
-      color: theme.colorScheme.primary,
+      color: tint == null ? theme.colorScheme.primary : legible(tint, theme.brightness),
       lit: model.lit,
       name: model.name,
       subtitle: StatusLine(model.status, status: _ConnectivityDot(model.connectivity)),
