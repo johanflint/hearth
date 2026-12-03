@@ -47,6 +47,7 @@ const Set<DeviceType> supportedDeviceTypes = {
   .remote,
   .contactSensor,
   .smartSwitch,
+  .presenceSensor,
 };
 
 DeviceRowModel summarize(Device device, {required DateTime now}) {
@@ -56,6 +57,7 @@ DeviceRowModel summarize(Device device, {required DateTime now}) {
     .remote => _remote(device, now),
     .contactSensor => _contactSensor(device, now),
     .smartSwitch => _smartSwitch(device),
+    .presenceSensor => _presenceSensor(device),
     _ => throw ArgumentError.value(device.type, 'device.type', 'Not supported'),
   };
 }
@@ -186,6 +188,28 @@ DeviceRowModel _smartSwitch(Device device) {
           _ => '$onCount of ${channels.length} on',
         },
     lit: isOn,
+  );
+}
+
+DeviceRowModel _presenceSensor(Device device) {
+  final connectivity = device.connectivity;
+  final zones = device.properties.values
+      .where((p) => p.type == .presence)
+      .whereType<BooleanProperty>()
+      .toList();
+  final occupied = connectivity == .disconnected ? 0 : zones.where((p) => p.value).length;
+
+  return DeviceRowModel(
+    icon: Icons.sensor_occupied_outlined,
+    name: device.name,
+    connectivity: connectivity,
+    status:
+        _warning(device) ??
+        switch (occupied) {
+          0 => 'No presence',
+          _ when occupied == zones.length => 'Presence',
+          _ => 'Presence · $occupied of ${zones.length} zones',
+        },
   );
 }
 

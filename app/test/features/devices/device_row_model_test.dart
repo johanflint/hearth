@@ -235,6 +235,33 @@ Device smartSwitchWith({String? connectivity, List<bool> channels = const []}) =
   },
 );
 
+Device presenceSensorWith({String? connectivity, List<bool> zones = const []}) => Device(
+  id: 'presence-1',
+  type: .presenceSensor,
+  manufacturer: 'Shelly Europe Ltd.',
+  modelId: 'S3PS-0010EU',
+  productName: 'Shelly Presence Gen4',
+  name: 'Study presence',
+  claimable: false,
+  properties: {
+    if (connectivity != null)
+      'connectivity': EnumValueProperty(
+        name: 'connectivity',
+        type: .connectivity,
+        readonly: true,
+        value: connectivity,
+        allowedValues: const ['connected', 'issues', 'disconnected', 'unknown'],
+      ),
+    for (final (index, occupied) in zones.indexed)
+      'presenceZone${200 + index}': BooleanProperty(
+        name: 'presenceZone${200 + index}',
+        type: .presence,
+        readonly: true,
+        value: occupied,
+      ),
+  },
+);
+
 void main() {
   group('summarize a light', () {
     test('takes the name and connectivity from the device', () {
@@ -854,5 +881,131 @@ void main() {
       expect(model.status, 'On');
       expect(model.lit, isTrue);
     });
+  });
+
+  group('summarize a presence sensor', () {
+    test('takes the name and connectivity from the device', () {
+      final model = summarize(
+        presenceSensorWith(connectivity: 'issues', zones: [true]),
+        now: now,
+      );
+
+      expect(model.name, 'Study presence');
+      expect(model.connectivity, Connectivity.issues);
+    });
+
+    test('shows the same icon whether occupied or not', () {
+      for (final occupied in [true, false]) {
+        final model = summarize(
+          presenceSensorWith(connectivity: 'connected', zones: [occupied]),
+          now: now,
+        );
+
+        expect(model.icon, Icons.sensor_occupied_outlined, reason: '$occupied');
+      }
+    });
+
+    test('shows presence when its zone is occupied', () {
+      final model = summarize(
+        presenceSensorWith(connectivity: 'connected', zones: [true]),
+        now: now,
+      );
+
+      expect(model.status, 'Presence');
+    });
+
+    test('is never lit, even when occupied', () {
+      final model = summarize(
+        presenceSensorWith(connectivity: 'connected', zones: [true]),
+        now: now,
+      );
+
+      expect(model.lit, isFalse);
+    });
+
+    test('shows no presence when its zone is clear', () {
+      final model = summarize(
+        presenceSensorWith(connectivity: 'connected', zones: [false]),
+        now: now,
+      );
+
+      expect(model.status, 'No presence');
+    });
+
+    test('shows no presence without zones', () {
+      final model = summarize(presenceSensorWith(connectivity: 'connected'), now: now);
+
+      expect(model.status, 'No presence');
+    });
+
+    test('shows presence when all its zones are occupied', () {
+      final model = summarize(
+        presenceSensorWith(connectivity: 'connected', zones: [true, true]),
+        now: now,
+      );
+
+      expect(model.status, 'Presence');
+    });
+
+    test('shows no presence when all its zones are clear', () {
+      final model = summarize(
+        presenceSensorWith(connectivity: 'connected', zones: [false, false]),
+        now: now,
+      );
+
+      expect(model.status, 'No presence');
+    });
+
+    test('counts the occupied zones when only some are', () {
+      final model = summarize(
+        presenceSensorWith(connectivity: 'connected', zones: [false, true, false]),
+        now: now,
+      );
+
+      expect(model.status, 'Presence · 1 of 3 zones');
+    });
+
+    test('is unreachable when disconnected, even if last known occupied', () {
+      final model = summarize(
+        presenceSensorWith(connectivity: 'disconnected', zones: [true]),
+        now: now,
+      );
+
+      expect(model.status, 'Unreachable');
+    });
+
+    test('reports connection issues over its last reading', () {
+      final model = summarize(
+        presenceSensorWith(connectivity: 'issues', zones: [true]),
+        now: now,
+      );
+
+      expect(model.status, 'Connection issues');
+    });
+
+    test('shows presence when connectivity is unknown', () {
+      final model = summarize(presenceSensorWith(zones: [true]), now: now);
+
+      expect(model.status, 'Presence');
+    });
+  });
+
+  test('summarizes every supported device type', () {
+    final devices = {
+      for (final device in [
+        lightWith(),
+        motionSensorWith(),
+        remoteWith(),
+        contactSensorWith(),
+        smartSwitchWith(),
+        presenceSensorWith(),
+      ])
+        device.type: device,
+    };
+
+    expect(devices.keys.toSet(), supportedDeviceTypes);
+    for (final device in devices.values) {
+      expect(() => summarize(device, now: now), returnsNormally);
+    }
   });
 }
