@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:collection/collection.dart';
 import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/property.dart';
 import 'package:hearth_app/domain/property_key.dart';
@@ -40,12 +41,13 @@ final class NoTrailing extends RowTrailing {
   const NoTrailing();
 }
 
-const Set<DeviceType> supportedDeviceTypes = {.light, .motionSensor};
+const Set<DeviceType> supportedDeviceTypes = {.light, .motionSensor, .remote};
 
 DeviceRowModel summarize(Device device, {required DateTime now}) {
   return switch (device.type) {
     .light => _light(device),
     .motionSensor => _motionSensor(device, now),
+    .remote => _remote(device, now),
     _ => throw ArgumentError.value(device.type, 'device.type', 'Not supported'),
   };
 }
@@ -114,6 +116,32 @@ DeviceRowModel _motionSensor(Device device, DateTime now) {
       (_, _, true) => 'Motion$since',
       (_, _, false) => 'No motion$since',
       (_, _, null) => 'No reading',
+    },
+  );
+}
+
+DeviceRowModel _remote(Device device, DateTime now) {
+  final connectivity = device.connectivity;
+  final batteryState = device.property(PropertyKeys.batteryState)?.value;
+  final batteryLevel = device.property(PropertyKeys.batteryLevel)?.value;
+  final lastUsed = device.properties.values
+      .where((p) => p.type == .buttonLastChanged)
+      .whereType<DateTimeProperty>()
+      .map((p) => p.value)
+      .nonNulls
+      .maxOrNull;
+
+  return DeviceRowModel(
+    icon: Icons.settings_remote_outlined,
+    name: device.name,
+    connectivity: connectivity,
+    status: switch ((connectivity, batteryState, lastUsed)) {
+      (.disconnected, _, _) => 'Unreachable',
+      (.issues, _, _) => 'Connection issues',
+      (_, 'critical' || 'low', _) =>
+        'Battery $batteryState${batteryLevel == null ? '' : ' · ${batteryLevel.round()}%'}',
+      (_, _, final used?) => 'Used · ${used.timeAgo(now)}',
+      _ => 'Never used',
     },
   );
 }

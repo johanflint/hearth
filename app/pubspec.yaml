@@ -38,6 +38,7 @@ dependencies:
   http: ^1.6.0
   flutter_bloc: ^9.1.2
   clock: ^1.1.3
+  collection: ^1.19.1
 
 dev_dependencies:
   flutter_test:

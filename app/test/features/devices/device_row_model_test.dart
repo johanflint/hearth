@@ -108,6 +108,54 @@ Device motionSensorWith({
   },
 );
 
+Device remoteWith({
+  String? connectivity,
+  String? batteryState,
+  double? batteryLevel,
+  Map<int, DateTime?> buttonsLastChanged = const {},
+}) => Device(
+  id: 'remote-1',
+  type: .remote,
+  manufacturer: 'Signify',
+  modelId: 'RWL022',
+  productName: 'Hue dimmer switch',
+  name: 'Bedroom dimmer',
+  claimable: false,
+  properties: {
+    if (connectivity != null)
+      'connectivity': EnumValueProperty(
+        name: 'connectivity',
+        type: .connectivity,
+        readonly: true,
+        value: connectivity,
+        allowedValues: const ['connected', 'issues', 'disconnected', 'unknown'],
+      ),
+    if (batteryState != null)
+      'batteryState': EnumValueProperty(
+        name: 'batteryState',
+        type: .batteryState,
+        readonly: true,
+        value: batteryState,
+        allowedValues: const ['normal', 'low', 'critical'],
+      ),
+    if (batteryLevel != null)
+      'batteryLevel': NumberProperty(
+        name: 'batteryLevel',
+        type: .batteryLevel,
+        readonly: true,
+        unit: .percentage,
+        value: batteryLevel,
+      ),
+    for (final MapEntry(key: control, value: lastChanged) in buttonsLastChanged.entries)
+      'button${control}LastChanged': DateTimeProperty(
+        name: 'button${control}LastChanged',
+        type: .buttonLastChanged,
+        readonly: true,
+        value: lastChanged,
+      ),
+  },
+);
+
 void main() {
   group('summarize a light', () {
     test('takes the name and connectivity from the device', () {
@@ -421,6 +469,102 @@ void main() {
       final sensor = motionSensorWith(motion: true, connectivity: 'connected', batteryState: 'low');
 
       expect(summarize(sensor, now: now).icon, Icons.directions_run_outlined);
+    });
+  });
+
+  group('summarize a remote', () {
+    final twoMinutesAgo = now.subtract(const Duration(minutes: 2));
+    final oneHourAgo = now.subtract(const Duration(hours: 1));
+
+    test('takes the name and connectivity from the device', () {
+      final model = summarize(remoteWith(connectivity: 'connected'), now: now);
+
+      expect(model.name, 'Bedroom dimmer');
+      expect(model.connectivity, Connectivity.connected);
+    });
+
+    test('shows a remote that is never lit', () {
+      final model = summarize(
+        remoteWith(connectivity: 'connected', buttonsLastChanged: {1: twoMinutesAgo}),
+        now: now,
+      );
+
+      expect(model.icon, Icons.settings_remote_outlined);
+      expect(model.lit, isFalse);
+    });
+
+    test('shows when a button was last used', () {
+      final remote = remoteWith(connectivity: 'connected', buttonsLastChanged: {1: twoMinutesAgo});
+
+      expect(summarize(remote, now: now).status, 'Used · 2 min ago');
+    });
+
+    test('takes the most recently used of its buttons', () {
+      final remote = remoteWith(
+        connectivity: 'connected',
+        buttonsLastChanged: {1: oneHourAgo, 2: twoMinutesAgo, 3: oneHourAgo},
+      );
+
+      expect(summarize(remote, now: now).status, 'Used · 2 min ago');
+    });
+
+    test('skips buttons that were never used', () {
+      final remote = remoteWith(
+        connectivity: 'connected',
+        buttonsLastChanged: {1: null, 2: oneHourAgo, 3: null},
+      );
+
+      expect(summarize(remote, now: now).status, 'Used · 1 hr ago');
+    });
+
+    test('is never used when no button was ever used', () {
+      final remote = remoteWith(connectivity: 'connected', buttonsLastChanged: {1: null, 2: null});
+
+      expect(summarize(remote, now: now).status, 'Never used');
+    });
+
+    test('is never used without buttons', () {
+      expect(summarize(remoteWith(connectivity: 'connected'), now: now).status, 'Never used');
+    });
+
+    test('warns about a low battery over when it was last used', () {
+      final remote = remoteWith(
+        connectivity: 'connected',
+        batteryState: 'low',
+        batteryLevel: 12,
+        buttonsLastChanged: {1: twoMinutesAgo},
+      );
+
+      expect(summarize(remote, now: now).status, 'Battery low · 12%');
+    });
+
+    test('warns about a critical battery without a level', () {
+      final remote = remoteWith(connectivity: 'connected', batteryState: 'critical');
+
+      expect(summarize(remote, now: now).status, 'Battery critical');
+    });
+
+    test('shows when it was last used while the battery is normal', () {
+      final remote = remoteWith(
+        connectivity: 'connected',
+        batteryState: 'normal',
+        batteryLevel: 85,
+        buttonsLastChanged: {1: twoMinutesAgo},
+      );
+
+      expect(summarize(remote, now: now).status, 'Used · 2 min ago');
+    });
+
+    test('is unreachable over a low battery', () {
+      final remote = remoteWith(connectivity: 'disconnected', batteryState: 'low');
+
+      expect(summarize(remote, now: now).status, 'Unreachable');
+    });
+
+    test('reports connection issues over a low battery', () {
+      final remote = remoteWith(connectivity: 'issues', batteryState: 'low');
+
+      expect(summarize(remote, now: now).status, 'Connection issues');
     });
   });
 }
