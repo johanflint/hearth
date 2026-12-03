@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hearth_app/core/device_repository.dart';
+import 'package:hearth_app/core/group_repository.dart';
 import 'package:hearth_app/core/hearth_client.dart';
 import 'package:hearth_app/features/devices/devices_bloc.dart';
 import 'package:http/http.dart' as http;
@@ -35,23 +37,40 @@ const Connection unavailable = (body: null, status: 503);
 /// A live connection that never sends anything, for attempts beyond the ones a test scripts.
 final Connection quiet = (body: Stream<String>.multi((_) {}), status: 200);
 
+/// Group names with the ids of their devices, as the server lists them.
+String groupsOf(Map<String, List<String>> groups) => jsonEncode({
+  'groups': [
+    for (final MapEntry(key: name, value: deviceIds) in groups.entries)
+      {'id': name, 'name': name, 'deviceIds': deviceIds, 'revision': 1, 'owner': 'hearth'},
+  ],
+});
+
+Connection get noGroups => serving(Stream.value(groupsOf({})));
+
+/// Serves the scripted [connections] to the device events, and [groupFetches] to the groups.
 DevicesBloc blocFor(
   List<Connection> connections, {
+  List<Connection> groupFetches = const [],
+  List<String>? requestedPaths,
   Duration retryDelay = const Duration(milliseconds: 10),
 }) {
-  final remaining = [...connections];
+  final remainingConnections = [...connections];
+  final remainingGroupFetches = [...groupFetches];
   final client = HearthClient(
     baseUrl: Uri.parse('http://hearth.local:8080'),
     token: 'secret',
-    client: MockClient.streaming((_, _) async {
-      final connection = remaining.isEmpty ? quiet : remaining.removeAt(0);
+    client: MockClient.streaming((request, _) async {
+      requestedPaths?.add(request.url.path);
+      final connection = request.url.path == '/api/groups'
+          ? (remainingGroupFetches.isEmpty ? noGroups : remainingGroupFetches.removeAt(0))
+          : (remainingConnections.isEmpty ? quiet : remainingConnections.removeAt(0));
       return http.StreamedResponse(
         (connection.body ?? const Stream<String>.empty()).map(utf8.encode),
         connection.status,
       );
     }),
   );
-  return DevicesBloc(DeviceRepository(client), retryDelay: retryDelay);
+  return DevicesBloc(DeviceRepository(client), GroupRepository(client), retryDelay: retryDelay);
 }
 
 class ErrorRecorder extends BlocObserver {
@@ -71,6 +90,10 @@ class _NoObserver extends BlocObserver {
 Matcher state(ConnectionStatus status, List<String> deviceIds) => isA<DevicesState>()
     .having((state) => state.status, 'status', status)
     .having((state) => state.devices.keys.toList(), 'device ids', deviceIds);
+
+Matcher withGroups(ConnectionStatus status, List<String> groupNames) => isA<DevicesState>()
+    .having((state) => state.status, 'status', status)
+    .having((state) => state.groups.map((group) => group.name).toList(), 'groups', groupNames);
 
 void main() {
   test('starts connecting without devices', () async {
@@ -151,5 +174,146 @@ void main() {
 
     await bloc.close().timeout(const Duration(seconds: 1));
     expect(bloc.isClosed, isTrue);
+  });
+
+  group('groups', () {
+    test('goes live with the groups', () async {
+      final bloc = blocFor(
+        [
+          serving(Stream.value(snapshotOf(['a', 'b']))),
+        ],
+        groupFetches: [
+          serving(
+            Stream.value(
+              groupsOf({
+                'Kitchen': ['a'],
+                'Bedroom': ['b'],
+              }),
+            ),
+          ),
+        ],
+      );
+      addTearDown(bloc.close);
+
+      final states = expectLater(
+        bloc.stream,
+        emits(withGroups(ConnectionStatus.live, ['Kitchen', 'Bedroom'])),
+      );
+      bloc.add(const DevicesStarted());
+
+      await states;
+      expect(bloc.state.groups.first.deviceIds, {'a'});
+    });
+
+    test('goes live without groups when they fail to load, and reports it', () async {
+      final observer = ErrorRecorder();
+      Bloc.observer = observer;
+      addTearDown(() => Bloc.observer = const _NoObserver());
+      final bloc = blocFor(
+        [
+          serving(Stream.value(snapshotOf(['a']))),
+        ],
+        groupFetches: [unavailable],
+      );
+      addTearDown(bloc.close);
+
+      final states = expectLater(
+        bloc.stream,
+        emits(allOf(state(ConnectionStatus.live, ['a']), withGroups(ConnectionStatus.live, []))),
+      );
+      bloc.add(const DevicesStarted());
+
+      await states;
+      expect(observer.errors, [isA<HearthClientException>()]);
+    });
+
+    test('keeps the groups while reconnecting, then reloads them', () async {
+      final bloc = blocFor(
+        [
+          serving(Stream.value(snapshotOf(['a']))),
+          serving(Stream.value(snapshotOf(['a']))),
+        ],
+        groupFetches: [
+          serving(
+            Stream.value(
+              groupsOf({
+                'Kitchen': ['a'],
+              }),
+            ),
+          ),
+          serving(
+            Stream.value(
+              groupsOf({
+                'Pantry': ['a'],
+              }),
+            ),
+          ),
+        ],
+      );
+      addTearDown(bloc.close);
+
+      final states = expectLater(
+        bloc.stream,
+        emitsInOrder([
+          withGroups(ConnectionStatus.live, ['Kitchen']),
+          withGroups(ConnectionStatus.reconnecting, ['Kitchen']),
+          withGroups(ConnectionStatus.live, ['Pantry']),
+        ]),
+      );
+      bloc.add(const DevicesStarted());
+
+      await states;
+    });
+
+    test('does not connect when closed while loading the groups', () async {
+      final groups = StreamController<String>();
+      final requestedPaths = <String>[];
+      final bloc = blocFor(
+        [],
+        groupFetches: [serving(groups.stream)],
+        requestedPaths: requestedPaths,
+      );
+      bloc.add(const DevicesStarted());
+      await pumpEventQueue();
+
+      await bloc.close();
+      groups.add(groupsOf({}));
+      await groups.close();
+      await pumpEventQueue();
+
+      expect(requestedPaths, ['/api/groups']);
+    });
+
+    test('keeps the last groups when they fail to reload', () async {
+      final bloc = blocFor(
+        [
+          serving(Stream.value(snapshotOf(['a']))),
+          serving(Stream.value(snapshotOf(['a']))),
+        ],
+        groupFetches: [
+          serving(
+            Stream.value(
+              groupsOf({
+                'Kitchen': ['a'],
+              }),
+            ),
+          ),
+          unavailable,
+        ],
+      );
+      addTearDown(bloc.close);
+
+      final states = expectLater(
+        bloc.stream,
+        emitsInOrder([
+          withGroups(ConnectionStatus.live, ['Kitchen']),
+          withGroups(ConnectionStatus.reconnecting, ['Kitchen']),
+          withGroups(ConnectionStatus.live, ['Kitchen']),
+        ]),
+      );
+      bloc.add(const DevicesStarted());
+
+      await states;
+    });
   });
 }

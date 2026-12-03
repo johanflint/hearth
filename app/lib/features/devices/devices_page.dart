@@ -1,5 +1,7 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:hearth_app/domain/device.dart';
+import 'package:hearth_app/domain/group.dart';
+import 'package:hearth_app/features/devices/device_section.dart';
 import 'package:hearth_app/features/devices/device_tile.dart';
 import 'package:hearth_app/features/devices/devices_bloc.dart';
 import 'package:hearth_app/theme/dimensions.dart';
@@ -23,7 +25,7 @@ class DevicesPage extends StatelessWidget {
               child: const Column(
                 crossAxisAlignment: .stretch,
                 spacing: Spacing.xl,
-                children: [_Header(), _DeviceList()],
+                children: [_Header(), _DeviceSections()],
               ),
             ),
           ),
@@ -86,35 +88,55 @@ class _Header extends StatelessWidget {
   }
 }
 
-class _DeviceList extends StatelessWidget {
-  const _DeviceList();
+class _DeviceSections extends StatelessWidget {
+  const _DeviceSections();
 
   @override
   Widget build(BuildContext context) {
-    return Section(
-      title: 'Devices',
-      child: Card(
-        margin: EdgeInsets.zero,
-        clipBehavior: Clip.antiAlias,
-        child: BlocSelector<DevicesBloc, DevicesState, (ConnectionStatus, Map<String, Device>)>(
-          selector: (state) => (state.status, state.devices),
-          builder: (context, selected) {
-            final (status, devices) = selected;
+    return BlocSelector<
+      DevicesBloc,
+      DevicesState,
+      (ConnectionStatus, Map<String, Device>, List<Group>)
+    >(
+      selector: (state) => (state.status, state.devices, state.groups),
+      builder: (context, selected) {
+        final (status, devices, groups) = selected;
 
-            return Clock(
-              builder: (context, now) => Column(
-                children: [
-                  for (final (index, device) in devices.values.indexed) ...[
-                    if (index > 0)
-                      const Divider(height: 1, indent: Spacing.lg, endIndent: Spacing.lg),
-                    DeviceTile(device, now: now, key: Key(device.id)),
-                  ],
-                ],
-              ),
-            );
-          },
-        ),
-      ),
+        return Clock(
+          builder: (context, now) => Column(
+            crossAxisAlignment: .stretch,
+            spacing: Spacing.xl,
+            children: [
+              for (final section in sectionsFor(devices, groups))
+                Section(
+                  title: section.title,
+                  child: _DeviceCard(section.devices, now: now),
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
+}
+
+class _DeviceCard extends StatelessWidget {
+  const _DeviceCard(this.devices, {required this.now});
+
+  final List<Device> devices;
+  final DateTime now;
+
+  @override
+  Widget build(BuildContext context) => Card(
+    margin: EdgeInsets.zero,
+    clipBehavior: Clip.antiAlias,
+    child: Column(
+      children: [
+        for (final (index, device) in devices.indexed) ...[
+          if (index > 0) const Divider(height: 1, indent: Spacing.lg, endIndent: Spacing.lg),
+          DeviceTile(device, now: now, key: Key(device.id)),
+        ],
+      ],
+    ),
+  );
 }
