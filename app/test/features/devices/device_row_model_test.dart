@@ -156,6 +156,63 @@ Device remoteWith({
   },
 );
 
+Device contactSensorWith({
+  String? contact,
+  String? connectivity,
+  DateTime? lastChanged,
+  String? batteryState,
+  double? batteryLevel,
+}) => Device(
+  id: 'contact-1',
+  type: .contactSensor,
+  manufacturer: 'Signify',
+  modelId: 'SOC001',
+  productName: 'Hue secure contact sensor',
+  name: 'Front door',
+  claimable: false,
+  properties: {
+    if (contact != null)
+      'contact': EnumValueProperty(
+        name: 'contact',
+        type: .contactSensor,
+        readonly: true,
+        value: contact,
+        allowedValues: const ['open', 'closed'],
+      ),
+    if (connectivity != null)
+      'connectivity': EnumValueProperty(
+        name: 'connectivity',
+        type: .connectivity,
+        readonly: true,
+        value: connectivity,
+        allowedValues: const ['connected', 'issues', 'disconnected', 'unknown'],
+      ),
+    if (lastChanged != null)
+      'contactLastChanged': DateTimeProperty(
+        name: 'contactLastChanged',
+        type: .contactSensorLastChanged,
+        readonly: true,
+        value: lastChanged,
+      ),
+    if (batteryState != null)
+      'batteryState': EnumValueProperty(
+        name: 'batteryState',
+        type: .batteryState,
+        readonly: true,
+        value: batteryState,
+        allowedValues: const ['normal', 'low', 'critical'],
+      ),
+    if (batteryLevel != null)
+      'batteryLevel': NumberProperty(
+        name: 'batteryLevel',
+        type: .batteryLevel,
+        readonly: true,
+        unit: .percentage,
+        value: batteryLevel,
+      ),
+  },
+);
+
 void main() {
   group('summarize a light', () {
     test('takes the name and connectivity from the device', () {
@@ -565,6 +622,114 @@ void main() {
       final remote = remoteWith(connectivity: 'issues', batteryState: 'low');
 
       expect(summarize(remote, now: now).status, 'Connection issues');
+    });
+  });
+
+  group('summarize a contact sensor', () {
+    final twoMinutesAgo = now.subtract(const Duration(minutes: 2));
+
+    test('takes the name and connectivity from the device', () {
+      final model = summarize(
+        contactSensorWith(contact: 'closed', connectivity: 'issues'),
+        now: now,
+      );
+
+      expect(model.name, 'Front door');
+      expect(model.connectivity, Connectivity.issues);
+    });
+
+    test('shows a door that is never lit, whether open or closed', () {
+      for (final contact in ['open', 'closed']) {
+        final model = summarize(
+          contactSensorWith(contact: contact, connectivity: 'connected'),
+          now: now,
+        );
+
+        expect(model.icon, Icons.door_front_door_outlined, reason: contact);
+        expect(model.lit, isFalse, reason: contact);
+      }
+    });
+
+    test('is open', () {
+      final sensor = contactSensorWith(contact: 'open', connectivity: 'connected');
+
+      expect(summarize(sensor, now: now).status, 'Open');
+    });
+
+    test('is closed', () {
+      final sensor = contactSensorWith(contact: 'closed', connectivity: 'connected');
+
+      expect(summarize(sensor, now: now).status, 'Closed');
+    });
+
+    test('adds how long it has been open', () {
+      final sensor = contactSensorWith(
+        contact: 'open',
+        connectivity: 'connected',
+        lastChanged: twoMinutesAgo,
+      );
+
+      expect(summarize(sensor, now: now).status, 'Open · 2 min ago');
+    });
+
+    test('adds how long it has been closed', () {
+      final sensor = contactSensorWith(
+        contact: 'closed',
+        connectivity: 'connected',
+        lastChanged: twoMinutesAgo,
+      );
+
+      expect(summarize(sensor, now: now).status, 'Closed · 2 min ago');
+    });
+
+    test('is no reading when it never reported', () {
+      final sensor = contactSensorWith(connectivity: 'connected', lastChanged: twoMinutesAgo);
+
+      expect(summarize(sensor, now: now).status, 'No reading');
+    });
+
+    test('is unreachable when disconnected, even if last known open', () {
+      final sensor = contactSensorWith(
+        contact: 'open',
+        connectivity: 'disconnected',
+        lastChanged: twoMinutesAgo,
+      );
+
+      expect(summarize(sensor, now: now).status, 'Unreachable');
+    });
+
+    test('reports connection issues over its last reading', () {
+      final sensor = contactSensorWith(contact: 'open', connectivity: 'issues');
+
+      expect(summarize(sensor, now: now).status, 'Connection issues');
+    });
+
+    test('warns about a low battery over the contact reading', () {
+      final sensor = contactSensorWith(
+        contact: 'open',
+        connectivity: 'connected',
+        batteryState: 'low',
+        batteryLevel: 12,
+      );
+
+      expect(summarize(sensor, now: now).status, 'Battery low · 12%');
+    });
+
+    test('shows the contact reading when the battery is normal', () {
+      final sensor = contactSensorWith(
+        contact: 'closed',
+        connectivity: 'connected',
+        batteryState: 'normal',
+        batteryLevel: 80,
+      );
+
+      expect(summarize(sensor, now: now).status, 'Closed');
+    });
+
+    test('is unreachable over a low battery', () {
+      final sensor = contactSensorWith(connectivity: 'disconnected', batteryState: 'low');
+
+      expect(summarize(sensor, now: now).status, 'Unreachable');
     });
   });
 }

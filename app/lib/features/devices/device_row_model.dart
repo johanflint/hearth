@@ -41,13 +41,14 @@ final class NoTrailing extends RowTrailing {
   const NoTrailing();
 }
 
-const Set<DeviceType> supportedDeviceTypes = {.light, .motionSensor, .remote};
+const Set<DeviceType> supportedDeviceTypes = {.light, .motionSensor, .remote, .contactSensor};
 
 DeviceRowModel summarize(Device device, {required DateTime now}) {
   return switch (device.type) {
     .light => _light(device),
     .motionSensor => _motionSensor(device, now),
     .remote => _remote(device, now),
+    .contactSensor => _contactSensor(device, now),
     _ => throw ArgumentError.value(device.type, 'device.type', 'Not supported'),
   };
 }
@@ -97,10 +98,7 @@ DeviceRowModel _motionSensor(Device device, DateTime now) {
   final connectivity = device.connectivity;
   final motion = connectivity == .disconnected ? null : device.property(PropertyKeys.motion)?.value;
   final motionLastChanged = device.property(PropertyKeys.motionLastChanged)?.value;
-  final since = switch (motionLastChanged) {
-    final lastChanged? => ' · ${lastChanged.timeAgo(now)}',
-    null => '',
-  };
+  final since = _since(motionLastChanged, now);
 
   return DeviceRowModel(
     icon: motion == true ? Icons.directions_run_outlined : Icons.directions_walk_outlined,
@@ -138,6 +136,28 @@ DeviceRowModel _remote(Device device, DateTime now) {
   );
 }
 
+DeviceRowModel _contactSensor(Device device, DateTime now) {
+  final connectivity = device.connectivity;
+  final contact = connectivity == .disconnected
+      ? null
+      : device.property(PropertyKeys.contactSensor)?.value;
+  final lastUsed = device.property(PropertyKeys.contactSensorLastChanged)?.value;
+  final since = _since(lastUsed, now);
+
+  return DeviceRowModel(
+    icon: Icons.door_front_door_outlined,
+    name: device.name,
+    connectivity: connectivity,
+    status:
+        _warning(device) ??
+        switch (contact) {
+          'closed' => 'Closed$since',
+          'open' => 'Open$since',
+          _ => 'No reading',
+        },
+  );
+}
+
 String? _warning(Device device) => _connectivityWarning(device) ?? _batteryWarning(device);
 
 String? _connectivityWarning(Device device) => switch (device.connectivity) {
@@ -152,5 +172,12 @@ String? _batteryWarning(Device device) {
   return switch (state) {
     'low' || 'critical' => 'Battery $state${level == null ? '' : ' · ${level.round()}%'}',
     _ => null,
+  };
+}
+
+String? _since(DateTime? lastUsed, DateTime now) {
+  return switch (lastUsed) {
+    final changed? => ' · ${changed.timeAgo(now)}',
+    null => '',
   };
 }
