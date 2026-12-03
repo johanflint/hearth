@@ -1,3 +1,4 @@
+import 'package:hearth_app/theme/dimensions.dart';
 import 'package:hearth_app/theme/hearth_colors.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -82,6 +83,12 @@ ThemeData hearthTheme(Brightness brightness) {
     labelSmall: tabular(sans.labelSmall),
   );
 
+  final buttonShape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.control));
+  const buttonPadding = EdgeInsets.symmetric(horizontal: 16, vertical: 10);
+  // Material's 12% / 38% disabled convention, from the warm onSurface so it isn't grey
+  final disabledFill = scheme.onSurface.withValues(alpha: 0.12);
+  final disabledContent = scheme.onSurface.withValues(alpha: 0.38);
+
   return ThemeData(
     useMaterial3: true,
     brightness: brightness,
@@ -94,7 +101,50 @@ ThemeData hearthTheme(Brightness brightness) {
       headlineMedium: text.headlineMedium?.copyWith(fontFamily: _serif),
       titleLarge: text.titleLarge?.copyWith(fontFamily: _serif),
     ),
+    cardTheme: CardThemeData(
+      color: scheme.surfaceContainer,
+      elevation: 0,
+      margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(Radii.card),
+        side: BorderSide(color: scheme.outlineVariant),
+      ),
+    ),
+    chipTheme: ChipThemeData(
+      backgroundColor: scheme.surfaceContainerHigh,
+      selectedColor: scheme.primary,
+      labelStyle: text.labelLarge?.copyWith(fontSize: 14, fontWeight: FontWeight.w500),
+      secondaryLabelStyle: text.labelLarge?.copyWith(fontSize: 14, color: scheme.onPrimary),
+      showCheckmark: false,
+      side: BorderSide.none,
+      shape: const StadiumBorder(),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+      elevation: 0,
+      pressElevation: 0,
+      surfaceTintColor: Colors.transparent,
+    ),
     dividerTheme: DividerThemeData(color: scheme.outlineVariant, space: 1, thickness: 1),
+    // Primary action: ember fill
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(
+        shape: buttonShape,
+        padding: buttonPadding,
+        disabledBackgroundColor: disabledFill,
+        disabledForegroundColor: disabledContent,
+      ),
+    ),
+    // Secondary action: raised surface, normal text colour
+    elevatedButtonTheme: ElevatedButtonThemeData(
+      style: ElevatedButton.styleFrom(
+        backgroundColor: scheme.surfaceContainerHigh,
+        foregroundColor: scheme.onSurface,
+        disabledBackgroundColor: disabledFill,
+        disabledForegroundColor: disabledContent,
+        elevation: 0,
+        shape: buttonShape,
+        padding: buttonPadding,
+      ),
+    ),
     extensions: [hearthColors],
   );
 }
