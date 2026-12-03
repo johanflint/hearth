@@ -24,6 +24,14 @@ const lightJson = {
   ],
 };
 
+const groupJson = {
+  'id': 'group-1',
+  'name': 'Living room',
+  'deviceIds': ['light-1'],
+  'revision': 1,
+  'owner': 'hearth',
+};
+
 String sse(String event, Object data) => 'event: $event\ndata: ${jsonEncode(data)}\n\n';
 
 String change(String deviceId, {bool value = true}) => sse(propertyChanged, {
@@ -382,6 +390,115 @@ void main() {
     });
   });
 
+  group('HearthClient.groups', () {
+    test('requests the groups as JSON with the bearer token', () async {
+      late http.BaseRequest sent;
+      final client = clientFor((request) async {
+        sent = request;
+        return http.StreamedResponse(bytes(['{"groups":[]}']), 200);
+      });
+
+      await client.groups();
+
+      expect(sent.method, 'GET');
+      expect(sent.url, Uri.parse('http://hearth.local:8080/api/groups'));
+      expect(sent.headers['Authorization'], 'Bearer secret');
+      expect(sent.headers['Accept'], 'application/json');
+    });
+
+    test('parses the groups', () async {
+      final client = clientStreaming(
+        bytes([
+          jsonEncode({
+            'groups': [
+              groupJson,
+              {...groupJson, 'id': 'group-2', 'name': 'Kitchen', 'owner': 'integration'},
+            ],
+          }),
+        ]),
+      );
+
+      final groups = await client.groups();
+
+      expect(groups.map((g) => g.id), ['group-1', 'group-2']);
+      expect(groups.first.deviceIds, {'light-1'});
+    });
+
+    test('parses an empty list', () async {
+      final client = clientStreaming(bytes(['{"groups":[]}']));
+
+      expect(await client.groups(), isEmpty);
+    });
+
+    test('decodes a multi-byte character split across chunks', () async {
+      final json = jsonEncode({
+        'groups': [
+          {...groupJson, 'name': 'Café'},
+        ],
+      });
+      final encoded = utf8.encode(json);
+      final split = utf8.encode(json.substring(0, json.indexOf('é'))).length + 1;
+      final client = clientStreaming(
+        Stream.fromIterable([encoded.sublist(0, split), encoded.sublist(split)]),
+      );
+
+      final groups = await client.groups();
+
+      expect(groups.single.name, 'Café');
+    });
+
+    test('throws a HearthClientException for a non-200 response', () async {
+      final client = clientFor(
+        (_) async => http.StreamedResponse(
+          Stream.value(utf8.encode('missing permission')),
+          403,
+          reasonPhrase: 'Forbidden',
+        ),
+      );
+
+      await expectLater(
+        client.groups(),
+        throwsA(
+          isA<HearthClientException>()
+              .having((e) => e.statusCode, 'statusCode', 403)
+              .having((e) => e.reasonPhrase, 'reasonPhrase', 'Forbidden')
+              .having((e) => e.body, 'body', 'missing permission'),
+        ),
+      );
+    });
+
+    test('propagates a failure to connect', () async {
+      final client = clientFor((_) => throw http.ClientException('Connection refused'));
+
+      await expectLater(client.groups(), throwsA(isA<http.ClientException>()));
+    });
+
+    test('times out when the response stalls', () async {
+      final client = HearthClient(
+        baseUrl: baseUrl,
+        token: 'secret',
+        requestTimeout: const Duration(milliseconds: 10),
+        client: MockClient.streaming(
+          (_, _) async => http.StreamedResponse(Stream<List<int>>.multi((_) {}), 200),
+        ),
+      );
+
+      await expectLater(client.groups(), throwsA(isA<TimeoutException>()));
+    });
+
+    test('throws on a malformed body', () async {
+      final client = clientStreaming(bytes(['{oops']));
+
+      await expectLater(client.groups(), throwsA(isA<FormatException>()));
+    });
+
+    test('throws on a body without groups', () async {
+      final client = clientStreaming(bytes(['{}']));
+
+      await expectLater(client.groups(), throwsA(isA<TypeError>()));
+    });
+  });
+
   group('HearthClient.close', () {
     test('leaves an injected http client open', () {
       final spy = _SpyClient();
@@ -420,6 +537,24 @@ void main() {
         'Received a snapshot with 1 devices',
         'light-1 changed on',
         'Disconnected',
+      ]);
+      expect(records.any((r) => r.message.contains('secret')), isFalse);
+    });
+
+    test('logs retrieving the groups and never the token', () async {
+      final client = clientStreaming(
+        bytes([
+          jsonEncode({
+            'groups': [groupJson],
+          }),
+        ]),
+      );
+
+      await client.groups();
+
+      expect(records.map((r) => r.message), [
+        'Retrieving http://hearth.local:8080/api/groups...',
+        'Retrieving http://hearth.local:8080/api/groups... OK, found 1 group(s)',
       ]);
       expect(records.any((r) => r.message.contains('secret')), isFalse);
     });

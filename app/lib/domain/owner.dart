@@ -1,0 +1,1 @@
+enum Owner { hearth, integration }
