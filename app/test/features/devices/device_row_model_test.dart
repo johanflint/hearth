@@ -213,6 +213,28 @@ Device contactSensorWith({
   },
 );
 
+Device smartSwitchWith({String? connectivity, List<bool> channels = const []}) => Device(
+  id: 'switch-1',
+  type: .smartSwitch,
+  manufacturer: 'Shelly Europe Ltd.',
+  modelId: 'S3SW-002P16EU',
+  productName: 'Shelly 2PM Gen3',
+  name: 'Garden lights',
+  claimable: false,
+  properties: {
+    if (connectivity != null)
+      'connectivity': EnumValueProperty(
+        name: 'connectivity',
+        type: .connectivity,
+        readonly: true,
+        value: connectivity,
+        allowedValues: const ['connected', 'issues', 'disconnected', 'unknown'],
+      ),
+    for (final (id, on) in channels.indexed)
+      'switch$id': BooleanProperty(name: 'switch$id', type: .on, readonly: false, value: on),
+  },
+);
+
 void main() {
   group('summarize a light', () {
     test('takes the name and connectivity from the device', () {
@@ -730,6 +752,107 @@ void main() {
       final sensor = contactSensorWith(connectivity: 'disconnected', batteryState: 'low');
 
       expect(summarize(sensor, now: now).status, 'Unreachable');
+    });
+  });
+
+  group('summarize a smart switch', () {
+    test('takes the name and connectivity from the device', () {
+      final model = summarize(
+        smartSwitchWith(connectivity: 'issues', channels: [true]),
+        now: now,
+      );
+
+      expect(model.name, 'Garden lights');
+      expect(model.connectivity, Connectivity.issues);
+    });
+
+    test('is on and lit when connected and on', () {
+      final model = summarize(
+        smartSwitchWith(connectivity: 'connected', channels: [true]),
+        now: now,
+      );
+
+      expect(model.icon, Icons.toggle_on_outlined);
+      expect(model.status, 'On');
+      expect(model.lit, isTrue);
+    });
+
+    test('is off and unlit when connected and off', () {
+      final model = summarize(
+        smartSwitchWith(connectivity: 'connected', channels: [false]),
+        now: now,
+      );
+
+      expect(model.icon, Icons.toggle_off_outlined);
+      expect(model.status, 'Off');
+      expect(model.lit, isFalse);
+    });
+
+    test('is off and unlit without channels', () {
+      final model = summarize(smartSwitchWith(connectivity: 'connected'), now: now);
+
+      expect(model.icon, Icons.toggle_off_outlined);
+      expect(model.status, 'Off');
+      expect(model.lit, isFalse);
+    });
+
+    test('is on when all its channels are on', () {
+      final model = summarize(
+        smartSwitchWith(connectivity: 'connected', channels: [true, true]),
+        now: now,
+      );
+
+      expect(model.status, 'On');
+      expect(model.lit, isTrue);
+    });
+
+    test('is off when all its channels are off', () {
+      final model = summarize(
+        smartSwitchWith(connectivity: 'connected', channels: [false, false]),
+        now: now,
+      );
+
+      expect(model.status, 'Off');
+      expect(model.lit, isFalse);
+    });
+
+    test('counts the channels that are on when only some are', () {
+      final model = summarize(
+        smartSwitchWith(connectivity: 'connected', channels: [false, true, false]),
+        now: now,
+      );
+
+      expect(model.icon, Icons.toggle_on_outlined);
+      expect(model.status, '1 of 3 on');
+      expect(model.lit, isTrue);
+    });
+
+    test('is unreachable and unlit when disconnected, even if last known on', () {
+      final model = summarize(
+        smartSwitchWith(connectivity: 'disconnected', channels: [true]),
+        now: now,
+      );
+
+      expect(model.status, 'Unreachable');
+      expect(model.icon, Icons.toggle_off_outlined);
+      expect(model.lit, isFalse);
+    });
+
+    test('reports connection issues but stays lit when on', () {
+      final model = summarize(
+        smartSwitchWith(connectivity: 'issues', channels: [true]),
+        now: now,
+      );
+
+      expect(model.status, 'Connection issues');
+      expect(model.lit, isTrue);
+    });
+
+    test('shows the on state when connectivity is unknown', () {
+      final model = summarize(smartSwitchWith(channels: [true]), now: now);
+
+      expect(model.status, 'On');
+      expect(model.lit, isTrue);
     });
   });
 }

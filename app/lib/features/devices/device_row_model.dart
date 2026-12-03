@@ -41,7 +41,13 @@ final class NoTrailing extends RowTrailing {
   const NoTrailing();
 }
 
-const Set<DeviceType> supportedDeviceTypes = {.light, .motionSensor, .remote, .contactSensor};
+const Set<DeviceType> supportedDeviceTypes = {
+  .light,
+  .motionSensor,
+  .remote,
+  .contactSensor,
+  .smartSwitch,
+};
 
 DeviceRowModel summarize(Device device, {required DateTime now}) {
   return switch (device.type) {
@@ -49,6 +55,7 @@ DeviceRowModel summarize(Device device, {required DateTime now}) {
     .motionSensor => _motionSensor(device, now),
     .remote => _remote(device, now),
     .contactSensor => _contactSensor(device, now),
+    .smartSwitch => _smartSwitch(device),
     _ => throw ArgumentError.value(device.type, 'device.type', 'Not supported'),
   };
 }
@@ -155,6 +162,30 @@ DeviceRowModel _contactSensor(Device device, DateTime now) {
           'open' => 'Open$since',
           _ => 'No reading',
         },
+  );
+}
+
+DeviceRowModel _smartSwitch(Device device) {
+  final connectivity = device.connectivity;
+  final channels = device.properties.values
+      .where((p) => p.type == .on)
+      .whereType<BooleanProperty>()
+      .toList();
+  final onCount = channels.where((p) => p.value).length;
+  final isOn = onCount > 0 && connectivity != .disconnected;
+
+  return DeviceRowModel(
+    icon: isOn ? Icons.toggle_on_outlined : Icons.toggle_off_outlined,
+    name: device.name,
+    connectivity: connectivity,
+    status:
+        _warning(device) ??
+        switch (onCount) {
+          0 => 'Off',
+          _ when onCount == channels.length => 'On',
+          _ => '$onCount of ${channels.length} on',
+        },
+    lit: isOn,
   );
 }
 
