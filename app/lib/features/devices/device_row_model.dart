@@ -41,26 +41,15 @@ final class NoTrailing extends RowTrailing {
   const NoTrailing();
 }
 
-const Set<DeviceType> supportedDeviceTypes = {
-  .light,
-  .motionSensor,
-  .remote,
-  .contactSensor,
-  .smartSwitch,
-  .presenceSensor,
+DeviceRowModel summarize(Device device, {required DateTime now}) => switch (device.type) {
+  .light => _light(device),
+  .motionSensor => _motionSensor(device, now),
+  .remote => _remote(device, now),
+  .contactSensor => _contactSensor(device, now),
+  .smartSwitch => _smartSwitch(device),
+  .presenceSensor => _presenceSensor(device),
+  .unknown => _unknown(device),
 };
-
-DeviceRowModel summarize(Device device, {required DateTime now}) {
-  return switch (device.type) {
-    .light => _light(device),
-    .motionSensor => _motionSensor(device, now),
-    .remote => _remote(device, now),
-    .contactSensor => _contactSensor(device, now),
-    .smartSwitch => _smartSwitch(device),
-    .presenceSensor => _presenceSensor(device),
-    _ => throw ArgumentError.value(device.type, 'device.type', 'Not supported'),
-  };
-}
 
 DeviceRowModel _light(Device device) {
   final isOn = device.property(PropertyKeys.on)?.value ?? false;
@@ -212,6 +201,13 @@ DeviceRowModel _presenceSensor(Device device) {
         },
   );
 }
+
+DeviceRowModel _unknown(Device device) => DeviceRowModel(
+  icon: Icons.devices_other_outlined,
+  name: device.name,
+  connectivity: device.connectivity,
+  status: _warning(device) ?? device.productName,
+);
 
 String? _warning(Device device) => _connectivityWarning(device) ?? _batteryWarning(device);
 

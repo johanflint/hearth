@@ -262,6 +262,43 @@ Device presenceSensorWith({String? connectivity, List<bool> zones = const []}) =
   },
 );
 
+Device unknownDeviceWith({String? connectivity, String? batteryState, double? batteryLevel}) =>
+    Device(
+      id: 'unknown-1',
+      type: .unknown,
+      manufacturer: 'Acme',
+      modelId: 'GDO-1',
+      productName: 'Garage door opener',
+      name: 'Garage door',
+      claimable: false,
+      properties: {
+        if (connectivity != null)
+          'connectivity': EnumValueProperty(
+            name: 'connectivity',
+            type: .connectivity,
+            readonly: true,
+            value: connectivity,
+            allowedValues: const ['connected', 'issues', 'disconnected', 'unknown'],
+          ),
+        if (batteryState != null)
+          'batteryState': EnumValueProperty(
+            name: 'batteryState',
+            type: .batteryState,
+            readonly: true,
+            value: batteryState,
+            allowedValues: const ['normal', 'low', 'critical'],
+          ),
+        if (batteryLevel != null)
+          'batteryLevel': NumberProperty(
+            name: 'batteryLevel',
+            type: .batteryLevel,
+            readonly: true,
+            unit: .percentage,
+            value: batteryLevel,
+          ),
+      },
+    );
+
 void main() {
   group('summarize a light', () {
     test('takes the name and connectivity from the device', () {
@@ -990,7 +1027,55 @@ void main() {
     });
   });
 
-  test('summarizes every supported device type', () {
+  group('summarize an unknown device', () {
+    test('takes the name and connectivity from the device', () {
+      final model = summarize(unknownDeviceWith(connectivity: 'issues'), now: now);
+
+      expect(model.name, 'Garage door');
+      expect(model.connectivity, Connectivity.issues);
+    });
+
+    test('shows a generic icon and is never lit', () {
+      final model = summarize(unknownDeviceWith(connectivity: 'connected'), now: now);
+
+      expect(model.icon, Icons.devices_other_outlined);
+      expect(model.lit, isFalse);
+    });
+
+    test('shows the product name', () {
+      final model = summarize(unknownDeviceWith(connectivity: 'connected'), now: now);
+
+      expect(model.status, 'Garage door opener');
+    });
+
+    test('shows the product name when connectivity is unknown', () {
+      expect(summarize(unknownDeviceWith(), now: now).status, 'Garage door opener');
+    });
+
+    test('is unreachable over the product name', () {
+      final model = summarize(unknownDeviceWith(connectivity: 'disconnected'), now: now);
+
+      expect(model.status, 'Unreachable');
+    });
+
+    test('reports connection issues over the product name', () {
+      final model = summarize(unknownDeviceWith(connectivity: 'issues'), now: now);
+
+      expect(model.status, 'Connection issues');
+    });
+
+    test('warns about a low battery over the product name', () {
+      final device = unknownDeviceWith(
+        connectivity: 'connected',
+        batteryState: 'low',
+        batteryLevel: 12,
+      );
+
+      expect(summarize(device, now: now).status, 'Battery low · 12%');
+    });
+  });
+
+  test('summarizes every device type', () {
     final devices = {
       for (final device in [
         lightWith(),
@@ -999,11 +1084,12 @@ void main() {
         contactSensorWith(),
         smartSwitchWith(),
         presenceSensorWith(),
+        unknownDeviceWith(),
       ])
         device.type: device,
     };
 
-    expect(devices.keys.toSet(), supportedDeviceTypes);
+    expect(devices.keys.toSet(), DeviceType.values.toSet());
     for (final device in devices.values) {
       expect(() => summarize(device, now: now), returnsNormally);
     }

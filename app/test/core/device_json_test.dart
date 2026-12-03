@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hearth_app/core/device_json.dart';
 import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/property.dart';
+import 'package:logging/logging.dart';
 
 // Round-trips through jsonDecode so the runtime types match what the API client produces
 Device parse(Map<String, Object?> json) =>
@@ -88,6 +89,30 @@ void main() {
 
     test('falls back to unknown for an unrecognised device type', () {
       expect(parse(device(type: 'toaster')).type, DeviceType.unknown);
+    });
+
+    test('warns about an unrecognised device type', () {
+      final records = <LogRecord>[];
+      Logger.root.level = Level.ALL;
+      final subscription = Logger.root.onRecord.listen(records.add);
+      addTearDown(subscription.cancel);
+
+      parse(device(type: 'toaster'));
+
+      expect(records.map((r) => (r.level, r.message)), [
+        (Level.WARNING, 'Unknown device type "toaster"'),
+      ]);
+    });
+
+    test('logs nothing for a recognised device type', () {
+      final records = <LogRecord>[];
+      Logger.root.level = Level.ALL;
+      final subscription = Logger.root.onRecord.listen(records.add);
+      addTearDown(subscription.cancel);
+
+      parse(device());
+
+      expect(records, isEmpty);
     });
 
     test('throws when a required field is missing', () {

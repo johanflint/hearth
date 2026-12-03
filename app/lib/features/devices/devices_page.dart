@@ -1,6 +1,5 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:hearth_app/domain/device.dart';
-import 'package:hearth_app/features/devices/device_row_model.dart';
 import 'package:hearth_app/features/devices/device_tile.dart';
 import 'package:hearth_app/features/devices/devices_bloc.dart';
 import 'package:hearth_app/theme/dimensions.dart';
@@ -101,14 +100,11 @@ class _DeviceList extends StatelessWidget {
           selector: (state) => (state.status, state.devices),
           builder: (context, selected) {
             final (status, devices) = selected;
-            final filteredDevices = devices.values
-                .where((device) => supportedDeviceTypes.contains(device.type))
-                .toList();
 
             return Clock(
               builder: (context, now) => Column(
                 children: [
-                  for (final (index, device) in filteredDevices.indexed) ...[
+                  for (final (index, device) in devices.values.indexed) ...[
                     if (index > 0)
                       const Divider(height: 1, indent: Spacing.lg, endIndent: Spacing.lg),
                     DeviceTile(device, now: now, key: Key(device.id)),

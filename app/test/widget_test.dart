@@ -11,12 +11,12 @@ import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Serves one snapshot with a device per given connectivity, then stays connected silently.
-DeviceRepository repositoryWith(List<String> connectivities) {
+DeviceRepository repositoryWith(List<String> connectivities, {String type = 'light'}) {
   final devices = [
     for (final (index, connectivity) in connectivities.indexed)
       {
         'id': 'device-$index',
-        'type': 'light',
+        'type': type,
         'manufacturer': 'Signify',
         'modelId': 'LCA001',
         'productName': 'Hue color lamp',
@@ -89,6 +89,16 @@ void main() {
 
     expect(find.textContaining('3 devices'), findsOneWidget);
     expect(find.textContaining('1 unreachable'), findsOneWidget);
+
+    await unmountApp(tester);
+  });
+
+  testWidgets('lists a device of an unknown type by its product name', (tester) async {
+    await pumpApp(tester, repositoryWith(['connected'], type: 'toaster'));
+    await tester.pump();
+
+    expect(find.text('Light 0'), findsOneWidget);
+    expect(find.text('Hue color lamp'), findsOneWidget);
 
     await unmountApp(tester);
   });

@@ -1,5 +1,8 @@
 import 'package:hearth_app/core/property_json.dart';
 import 'package:hearth_app/domain/device.dart';
+import 'package:logging/logging.dart';
+
+final _log = Logger('hearth.core.device_json');
 
 Device deviceFromJson(Map<String, Object?> json) {
   final properties = [
@@ -25,5 +28,10 @@ DeviceType _deviceType(Object? wireName) => switch (wireName) {
   'remote' => .remote,
   'contactSensor' => .contactSensor,
   'presenceSensor' => .presenceSensor,
-  _ => .unknown,
+  _ => _unknownType(wireName),
 };
+
+DeviceType _unknownType(Object? wireName) {
+  _log.warning('Unknown device type "$wireName"');
+  return .unknown;
+}
