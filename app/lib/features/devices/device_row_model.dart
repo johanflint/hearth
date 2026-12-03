@@ -73,13 +73,13 @@ DeviceRowModel _light(Device device) {
     icon: Icons.lightbulb_outline,
     name: device.name,
     connectivity: connectivity,
-    status: switch (connectivity) {
-      .disconnected => 'Unreachable',
-      .issues => 'Connection issues',
-      _ when !isOn => 'Off',
-      _ when details.isEmpty => 'On',
-      _ => details.join(' · '),
-    },
+    status:
+        _warning(device) ??
+        switch ((isOn, details)) {
+          (false, _) => 'Off',
+          (_, []) => 'On',
+          _ => details.join(' · '),
+        },
     tint: lampColor,
     lit: isOn && connectivity != .disconnected,
   );
@@ -95,8 +95,6 @@ String? _lightLabel(Color? lampColor, double? kelvin) => switch ((lampColor, kel
 
 DeviceRowModel _motionSensor(Device device, DateTime now) {
   final connectivity = device.connectivity;
-  final batteryState = device.property(PropertyKeys.batteryState)?.value;
-  final batteryLevel = device.property(PropertyKeys.batteryLevel)?.value;
   final motion = connectivity == .disconnected ? null : device.property(PropertyKeys.motion)?.value;
   final motionLastChanged = device.property(PropertyKeys.motionLastChanged)?.value;
   final since = switch (motionLastChanged) {
@@ -108,22 +106,18 @@ DeviceRowModel _motionSensor(Device device, DateTime now) {
     icon: motion == true ? Icons.directions_run_outlined : Icons.directions_walk_outlined,
     name: device.name,
     connectivity: connectivity,
-    status: switch ((connectivity, batteryState, motion)) {
-      (.disconnected, _, _) => 'Unreachable',
-      (.issues, _, _) => 'Connection issues',
-      (_, 'critical' || 'low', _) =>
-        'Battery $batteryState${batteryLevel == null ? '' : ' · ${batteryLevel.round()}%'}',
-      (_, _, true) => 'Motion$since',
-      (_, _, false) => 'No motion$since',
-      (_, _, null) => 'No reading',
-    },
+    status:
+        _warning(device) ??
+        switch (motion) {
+          true => 'Motion$since',
+          false => 'No motion$since',
+          null => 'No reading',
+        },
   );
 }
 
 DeviceRowModel _remote(Device device, DateTime now) {
   final connectivity = device.connectivity;
-  final batteryState = device.property(PropertyKeys.batteryState)?.value;
-  final batteryLevel = device.property(PropertyKeys.batteryLevel)?.value;
   final lastUsed = device.properties.values
       .where((p) => p.type == .buttonLastChanged)
       .whereType<DateTimeProperty>()
@@ -135,13 +129,28 @@ DeviceRowModel _remote(Device device, DateTime now) {
     icon: Icons.settings_remote_outlined,
     name: device.name,
     connectivity: connectivity,
-    status: switch ((connectivity, batteryState, lastUsed)) {
-      (.disconnected, _, _) => 'Unreachable',
-      (.issues, _, _) => 'Connection issues',
-      (_, 'critical' || 'low', _) =>
-        'Battery $batteryState${batteryLevel == null ? '' : ' · ${batteryLevel.round()}%'}',
-      (_, _, final used?) => 'Used · ${used.timeAgo(now)}',
-      _ => 'Never used',
-    },
+    status:
+        _warning(device) ??
+        switch (lastUsed) {
+          (final used?) => 'Used · ${used.timeAgo(now)}',
+          _ => 'Never used',
+        },
   );
+}
+
+String? _warning(Device device) => _connectivityWarning(device) ?? _batteryWarning(device);
+
+String? _connectivityWarning(Device device) => switch (device.connectivity) {
+  .disconnected => 'Unreachable',
+  .issues => 'Connection issues',
+  _ => null,
+};
+
+String? _batteryWarning(Device device) {
+  final state = device.property(PropertyKeys.batteryState)?.value;
+  final level = device.property(PropertyKeys.batteryLevel)?.value;
+  return switch (state) {
+    'low' || 'critical' => 'Battery $state${level == null ? '' : ' · ${level.round()}%'}',
+    _ => null,
+  };
 }
