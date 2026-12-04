@@ -1,6 +1,9 @@
+import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/group.dart';
+import 'package:hearth_app/features/devices/device_filter.dart';
+import 'package:hearth_app/features/devices/device_type_extension.dart';
 
 @immutable
 class DeviceSection {
@@ -10,9 +13,22 @@ class DeviceSection {
   final List<Device> devices;
 }
 
+/// The sections to show for the devices matching [filter], split as the filter describes.
+List<DeviceSection> sectionsFor(
+  Map<String, Device> devices,
+  List<Group> groups,
+  DeviceFilter filter,
+) {
+  final visible = visibleDevices(devices, filter);
+  return switch (filter.sectionBy) {
+    .group => _sectionsByGroup(visible, groups),
+    .type => _sectionsByType(visible.values),
+  };
+}
+
 /// Returns one section per group with devices, in the order given, then the ungrouped devices.
-/// Devices keep the snapshot order; a device in several groups appears in every each.
-List<DeviceSection> sectionsFor(Map<String, Device> devices, List<Group> groups) {
+/// Devices keep the snapshot order; a device in several groups appears in each.
+List<DeviceSection> _sectionsByGroup(Map<String, Device> devices, List<Group> groups) {
   final sections = <DeviceSection>[];
   final groupedDevices = <String>{};
 
@@ -35,4 +51,13 @@ List<DeviceSection> sectionsFor(Map<String, Device> devices, List<Group> groups)
     sections.add(DeviceSection(groups.isEmpty ? 'Devices' : 'Other', otherDevices));
   }
   return sections;
+}
+
+/// One section per type with devices, in [DeviceType] order. Devices keep the snapshot order.
+List<DeviceSection> _sectionsByType(Iterable<Device> devices) {
+  final byType = devices.groupListsBy((device) => device.type);
+  return [
+    for (final type in DeviceType.values)
+      if (byType[type] case final members?) DeviceSection(type.toSectionLabel, members),
+  ];
 }
