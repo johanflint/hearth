@@ -39,35 +39,45 @@ String snapshotOf(List<Entry> entries) {
   return 'event: snapshot\ndata: ${jsonEncode({'devices': devices})}\n\n';
 }
 
-/// Serves device events from [events], and no groups.
-DevicesBloc blocFor(StreamController<String> events) {
+/// The server side of the device events connection.
+class Connection {
+  final _events = StreamController<String>();
+
+  void send(String event) => _events.add(event);
+
+  /// Runs outside fake async, as only there the client's event stream passes its end on.
+  Future<void> drop(WidgetTester tester) async => tester.runAsync(_events.close);
+}
+
+/// Serves device events from [connection], and no groups.
+DevicesBloc blocFor(Connection connection) {
   final client = HearthClient(
     baseUrl: Uri.parse('http://hearth.local:8080'),
     token: 'secret',
     client: MockClient.streaming((request, _) async {
       final body = request.url.path == '/api/groups'
           ? Stream.value(jsonEncode({'groups': <Object?>[]}))
-          : events.stream;
+          : connection._events.stream;
       return http.StreamedResponse(body.map(utf8.encode), 200);
     }),
   );
   return DevicesBloc(DeviceRepository(client), GroupRepository(client));
 }
 
-/// Starts the page and returns a function to send it device events.
-Future<void Function(String)> pumpPage(WidgetTester tester) async {
-  final events = StreamController<String>();
-  addTearDown(events.close);
+/// Starts the page and returns its connection to the server.
+Future<Connection> pumpPage(WidgetTester tester) async {
+  final connection = Connection();
+  addTearDown(connection._events.close);
   await tester.pumpWidget(
     MaterialApp(
       theme: hearthTheme(Brightness.dark),
       home: BlocProvider(
-        create: (_) => blocFor(events)..add(const DevicesStarted()),
+        create: (_) => blocFor(connection)..add(const DevicesStarted()),
         child: const DevicesPage(),
       ),
     ),
   );
-  return events.add;
+  return connection;
 }
 
 bool isSelected(WidgetTester tester, String label) => tester
@@ -89,8 +99,8 @@ Future<void> unmountPage(WidgetTester tester) async {
 
 void main() {
   testWidgets('shows a pill per present device type, with its count', (tester) async {
-    final send = await pumpPage(tester);
-    send(snapshotOf([light, light, sensor]));
+    final connection = await pumpPage(tester);
+    connection.send(snapshotOf([light, light, sensor]));
     await tester.pump();
     await tester.pump();
 
@@ -106,8 +116,8 @@ void main() {
   });
 
   testWidgets('shows only the devices of the tapped pill', (tester) async {
-    final send = await pumpPage(tester);
-    send(snapshotOf([light, sensor, remote]));
+    final connection = await pumpPage(tester);
+    connection.send(snapshotOf([light, sensor, remote]));
     await tester.pump();
     await tester.pump();
     expect(find.text('Desk lamp'), findsOneWidget);
@@ -130,15 +140,15 @@ void main() {
   });
 
   testWidgets('falls back to all when the selected type disappears', (tester) async {
-    final send = await pumpPage(tester);
-    send(snapshotOf([light, remote]));
+    final connection = await pumpPage(tester);
+    connection.send(snapshotOf([light, remote]));
     await tester.pump();
     await tester.pump();
     await tester.tap(find.textContaining('Remotes'));
     await tester.pump();
     expect(find.text('Desk lamp'), findsNothing);
 
-    send(snapshotOf([light]));
+    connection.send(snapshotOf([light]));
     await tester.pump();
     await tester.pump();
 
@@ -150,17 +160,17 @@ void main() {
   });
 
   testWidgets('selects the type again when it comes back', (tester) async {
-    final send = await pumpPage(tester);
-    send(snapshotOf([light, remote]));
+    final connection = await pumpPage(tester);
+    connection.send(snapshotOf([light, remote]));
     await tester.pump();
     await tester.pump();
     await tester.tap(find.textContaining('Remotes'));
     await tester.pump();
-    send(snapshotOf([light]));
+    connection.send(snapshotOf([light]));
     await tester.pump();
     await tester.pump();
 
-    send(snapshotOf([light, remote]));
+    connection.send(snapshotOf([light, remote]));
     await tester.pump();
     await tester.pump();
 
@@ -172,8 +182,8 @@ void main() {
   });
 
   testWidgets('sections the sensors by type', (tester) async {
-    final send = await pumpPage(tester);
-    send(snapshotOf([door, light, sensor]));
+    final connection = await pumpPage(tester);
+    connection.send(snapshotOf([door, light, sensor]));
     await tester.pump();
     await tester.pump();
     expect(sectionTitles(tester), ['Devices']);
@@ -185,5 +195,83 @@ void main() {
     expect(find.text('Desk lamp'), findsNothing);
 
     await unmountPage(tester);
+  });
+
+  testWidgets('keeps the devices and pills when the connection drops', (tester) async {
+    final connection = await pumpPage(tester);
+    connection.send(snapshotOf([light]));
+    await tester.pump();
+    await tester.pump();
+
+    await connection.drop(tester);
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text('1 device · reconnecting…', findRichText: true), findsOneWidget);
+    expect(find.text('Desk lamp'), findsOneWidget);
+    expect(find.text('Lights 1', findRichText: true), findsOneWidget);
+
+    await unmountPage(tester);
+    // Lets the retry delay of the closed bloc run out
+    await tester.pump(const Duration(seconds: 3));
+  });
+
+  group('without devices', () {
+    testWidgets('shows placeholders while connecting', (tester) async {
+      await pumpPage(tester);
+      await tester.pump();
+
+      expect(find.text('Connecting…', findRichText: true), findsOneWidget);
+      expect(find.byType(Card), findsOneWidget);
+      expect(find.byType(Section), findsNothing);
+      expect(find.byType(ChoiceChip), findsNothing);
+      expect(find.text('No devices yet'), findsNothing);
+
+      await unmountPage(tester);
+    });
+
+    testWidgets('says so, without pills, when the server has no devices', (tester) async {
+      final connection = await pumpPage(tester);
+      connection.send(snapshotOf([]));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('No devices yet'), findsOneWidget);
+      expect(find.byType(ChoiceChip), findsNothing);
+
+      await unmountPage(tester);
+    });
+
+    testWidgets('keeps the placeholders when the first connection drops', (tester) async {
+      final connection = await pumpPage(tester);
+      await connection.drop(tester);
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('Connecting…', findRichText: true), findsOneWidget);
+      expect(find.byType(Card), findsOneWidget);
+      expect(find.text('No devices yet'), findsNothing);
+
+      await unmountPage(tester);
+      // Lets the retry delay of the closed bloc run out
+      await tester.pump(const Duration(seconds: 3));
+    });
+
+    testWidgets('shows the pills once devices arrive', (tester) async {
+      final connection = await pumpPage(tester);
+      connection.send(snapshotOf([]));
+      await tester.pump();
+      await tester.pump();
+
+      connection.send(snapshotOf([light]));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('No devices yet'), findsNothing);
+      expect(find.text('Desk lamp'), findsOneWidget);
+      expect(find.text('Lights 1', findRichText: true), findsOneWidget);
+
+      await unmountPage(tester);
+    });
   });
 }
