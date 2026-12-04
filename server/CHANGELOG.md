@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.7.0 (2026-12-04)
+
+### Features
+
+- Sort devices, groups, and zones naturally by name ([#112](https://github.com/johanflint/hearth/pull/112))
+
+### Build System
+
+- Move the server into server/ and release it as a monorepo component ([#105](https://github.com/johanflint/hearth/pull/105))
+
 ## v0.6.0 (2026-11-24)
 
 ### Features
