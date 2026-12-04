@@ -133,7 +133,7 @@ class _DeviceSections extends StatelessWidget {
             crossAxisAlignment: .stretch,
             spacing: Spacing.xl,
             children: [
-              for (final section in sectionsFor(visibleDevices(devices, filter), groups))
+              for (final section in sectionsFor(devices, groups, filter))
                 Section(
                   title: section.title,
                   child: _DeviceCard(section.devices, now: now),

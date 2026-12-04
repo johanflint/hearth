@@ -9,6 +9,7 @@ import 'package:hearth_app/core/hearth_client.dart';
 import 'package:hearth_app/features/devices/devices_bloc.dart';
 import 'package:hearth_app/features/devices/devices_page.dart';
 import 'package:hearth_app/theme/hearth_theme.dart';
+import 'package:hearth_app/widgets/section.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
@@ -19,6 +20,7 @@ typedef Entry = ({String name, String type});
 const light = (name: 'Desk lamp', type: 'light');
 const sensor = (name: 'Hall sensor', type: 'motionSensor');
 const remote = (name: 'Bedside remote', type: 'remote');
+const door = (name: 'Front door', type: 'contactSensor');
 
 String snapshotOf(List<Entry> entries) {
   final devices = [
@@ -73,6 +75,10 @@ bool isSelected(WidgetTester tester, String label) => tester
       find.ancestor(of: find.textContaining(label), matching: find.byType(ChoiceChip)).first,
     )
     .selected;
+
+List<String> sectionTitles(WidgetTester tester) => [
+  for (final section in tester.widgetList<Section>(find.byType(Section))) section.title,
+];
 
 // Removing the page closes the bloc, which cancels the connection and its idle timer. This has to
 // happen in the test body, as pending timers are verified before teardowns run.
@@ -161,6 +167,22 @@ void main() {
     expect(find.text('Desk lamp'), findsNothing);
     expect(find.text('Bedside remote'), findsOneWidget);
     expect(isSelected(tester, 'Remotes'), isTrue);
+
+    await unmountPage(tester);
+  });
+
+  testWidgets('sections the sensors by type', (tester) async {
+    final send = await pumpPage(tester);
+    send(snapshotOf([door, light, sensor]));
+    await tester.pump();
+    await tester.pump();
+    expect(sectionTitles(tester), ['Devices']);
+
+    await tester.tap(find.textContaining('Sensors'));
+    await tester.pump();
+
+    expect(sectionTitles(tester), ['Motion sensors', 'Contact sensors']);
+    expect(find.text('Desk lamp'), findsNothing);
 
     await unmountPage(tester);
   });

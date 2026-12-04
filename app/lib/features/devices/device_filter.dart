@@ -1,19 +1,22 @@
 import 'package:hearth_app/domain/device.dart';
 
 enum DeviceFilter {
-  all(null),
-  lights({.light}),
-  sensors({.motionSensor, .contactSensor, .presenceSensor}),
-  remotes({.remote}),
-  switches({.smartSwitch}),
-  unknown({.unknown});
+  all(null, .group),
+  lights({.light}, .group),
+  sensors({.motionSensor, .contactSensor, .presenceSensor}, .type),
+  remotes({.remote}, .group),
+  switches({.smartSwitch}, .group),
+  unknown({.unknown}, .group);
 
-  const DeviceFilter(this.types);
+  const DeviceFilter(this.types, this.sectionBy);
 
   final Set<DeviceType>? types; // null means all
+  final SectionBy sectionBy;
 
   bool matches(DeviceType type) => types?.contains(type) ?? true;
 }
+
+enum SectionBy { group, type }
 
 Map<String, Device> visibleDevices(Map<String, Device> devices, DeviceFilter filter) => {
   for (final entry in devices.entries)
@@ -26,6 +29,6 @@ Map<DeviceFilter, int> countsFor(Iterable<Device> devices) => {
     filter: devices.where((d) => filter.matches(d.type)).length,
 };
 
-/// A stored filter might no longer have associated devices and falls back to [DeviceFilter.all].
+/// The selected filter might no longer have devices, and then falls back to [DeviceFilter.all].
 DeviceFilter effectiveFilter(DeviceFilter selected, Map<DeviceFilter, int> counts) =>
     (counts[selected] ?? 0) > 0 ? selected : .all;
