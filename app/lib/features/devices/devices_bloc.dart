@@ -3,16 +3,22 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:hearth_app/core/device_repository.dart';
+import 'package:hearth_app/core/group_repository.dart';
 import 'package:hearth_app/domain/device.dart';
+import 'package:hearth_app/domain/group.dart';
 import 'package:hearth_app/domain/property_key.dart';
 
 class DevicesBloc extends Bloc<DevicesEvent, DevicesState> {
-  DevicesBloc(this._repository, {this.retryDelay = const Duration(seconds: 3)})
-    : super(const DevicesState()) {
+  DevicesBloc(
+    this._deviceRepository,
+    this._groupRepository, {
+    this.retryDelay = const Duration(seconds: 3),
+  }) : super(const DevicesState()) {
     on<DevicesStarted>(_onStarted);
   }
 
-  final DeviceRepository _repository;
+  final DeviceRepository _deviceRepository;
+  final GroupRepository _groupRepository;
   final Duration retryDelay;
   final _closing = Completer<void>();
 
@@ -28,9 +34,20 @@ class DevicesBloc extends Bloc<DevicesEvent, DevicesState> {
   Future<void> _onStarted(DevicesStarted event, Emitter<DevicesState> emit) async {
     while (!emit.isDone) {
       try {
+        // Groups have no events; refetching on every connect picks up changes
+        var groups = state.groups;
+        try {
+          groups = await _groupRepository.groups();
+        } on Exception catch (error, stackTrace) {
+          addError(error, stackTrace);
+        }
+        if (emit.isDone) {
+          return;
+        }
+
         await emit.forEach(
-          _repository.watch(),
-          onData: (devices) => DevicesState(status: .live, devices: devices),
+          _deviceRepository.watch(),
+          onData: (devices) => DevicesState(status: .live, devices: devices, groups: groups),
         );
       } on Exception catch (error, stackTrace) {
         addError(error, stackTrace);
@@ -41,7 +58,7 @@ class DevicesBloc extends Bloc<DevicesEvent, DevicesState> {
       }
 
       // Keep showing the last known devices; the server sends a fresh snapshot on reconnect
-      emit(DevicesState(status: .reconnecting, devices: state.devices));
+      emit(DevicesState(status: .reconnecting, devices: state.devices, groups: state.groups));
       await Future.any([Future<void>.delayed(retryDelay), _closing.future]);
     }
   }
@@ -59,10 +76,11 @@ enum ConnectionStatus { connecting, live, reconnecting }
 
 @immutable
 class DevicesState {
-  const DevicesState({this.status = .connecting, this.devices = const {}});
+  const DevicesState({this.status = .connecting, this.devices = const {}, this.groups = const []});
 
   final ConnectionStatus status;
   final Map<String, Device> devices;
+  final List<Group> groups;
 
   int get disconnectedCount =>
       devices.values.where((device) => device.connectivity == .disconnected).length;

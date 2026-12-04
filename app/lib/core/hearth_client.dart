@@ -2,8 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:hearth_app/core/device_json.dart';
+import 'package:hearth_app/core/group_json.dart';
 import 'package:hearth_app/core/property_json.dart';
 import 'package:hearth_app/domain/device.dart';
+import 'package:hearth_app/domain/group.dart';
 import 'package:hearth_app/domain/property.dart';
 import 'package:http/http.dart' as http;
 import 'package:logging/logging.dart';
@@ -16,6 +18,8 @@ final class HearthClient {
     // The server sends a keep-alive every 15 seconds. Silence for longer means the connection is dead,
     // which a dropped Wi-Fi connection never reports by itself.
     this.idleTimeout = const Duration(seconds: 45),
+    // Applies to every request except the event stream, which uses [idleTimeout].
+    this.requestTimeout = const Duration(seconds: 10),
   }) : _client = client ?? http.Client(),
        _ownsClient = client == null;
 
@@ -26,6 +30,30 @@ final class HearthClient {
   final http.Client _client;
   final bool _ownsClient;
   final Duration idleTimeout;
+  final Duration requestTimeout;
+
+  Future<List<Group>> groups() => _groups().timeout(requestTimeout);
+
+  Future<List<Group>> _groups() async {
+    final request = http.Request('GET', baseUrl.resolve('/api/groups'))
+      ..headers.addAll({..._headers, 'Accept': 'application/json'});
+    _log.info('Retrieving ${request.url}...');
+
+    final response = await _client.send(request);
+    final body = await response.stream.bytesToString();
+    if (response.statusCode != 200) {
+      throw HearthClientException(response.statusCode, response.reasonPhrase, body);
+    }
+
+    final json = jsonDecode(body) as Map<String, Object?>;
+    final groups = [
+      for (final group in json['groups']! as List<Object?>)
+        groupFromJson(group! as Map<String, Object?>),
+    ];
+
+    _log.info('Retrieving ${request.url}... OK, found ${groups.length} group(s)');
+    return groups;
+  }
 
   Stream<DeviceEvent> deviceEvents() async* {
     final request = http.Request('GET', baseUrl.resolve('/api/devices/events'))

@@ -3,6 +3,7 @@ import 'dart:developer' as developer;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:hearth_app/core/device_repository.dart';
+import 'package:hearth_app/core/group_repository.dart';
 import 'package:hearth_app/core/hearth_client.dart';
 import 'package:hearth_app/features/devices/devices_bloc.dart';
 import 'package:hearth_app/features/devices/devices_page.dart';
@@ -28,13 +29,14 @@ void main() {
     token: const String.fromEnvironment('HEARTH_TOKEN'),
   );
 
-  runApp(App(deviceRepository: DeviceRepository(client)));
+  runApp(App(deviceRepository: DeviceRepository(client), groupRepository: GroupRepository(client)));
 }
 
 class App extends StatelessWidget {
-  const App({super.key, required this.deviceRepository});
+  const App({super.key, required this.deviceRepository, required this.groupRepository});
 
   final DeviceRepository deviceRepository;
+  final GroupRepository groupRepository;
 
   @override
   Widget build(BuildContext context) {
@@ -42,10 +44,14 @@ class App extends StatelessWidget {
       title: 'Hearth',
       theme: hearthTheme(Brightness.light),
       darkTheme: hearthTheme(Brightness.dark),
-      home: RepositoryProvider.value(
-        value: deviceRepository,
+      home: MultiRepositoryProvider(
+        providers: [
+          RepositoryProvider.value(value: deviceRepository),
+          RepositoryProvider.value(value: groupRepository),
+        ],
         child: BlocProvider(
-          create: (context) => DevicesBloc(context.read())..add(const DevicesStarted()),
+          create: (context) =>
+              DevicesBloc(context.read(), context.read())..add(const DevicesStarted()),
           child: const DevicesPage(),
         ),
       ),
