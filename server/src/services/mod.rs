@@ -2,6 +2,7 @@ mod attention_service;
 mod device_service;
 mod flow_service;
 mod group_service;
+mod natural_order;
 mod preset_service;
 mod zone_service;
 

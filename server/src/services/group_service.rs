@@ -1,3 +1,4 @@
+use super::natural_order::natural_cmp;
 use crate::domain::{Event, Group, GroupChanged, Owner};
 use crate::flow_registry::{FlowRegistry, FlowSummary};
 use crate::repositories::{
@@ -32,7 +33,7 @@ impl GroupService {
         let store_snapshot = self.snapshot_rx.borrow().clone(); // Cheap: clones the Arc<GroupMap>
         let mut groups: Vec<_> = store_snapshot.groups.values().cloned().collect();
         // First sort by name, then by id
-        groups.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+        groups.sort_by(|a, b| natural_cmp(&a.name, &b.name).then_with(|| a.id.cmp(&b.id)));
         groups
     }
 
@@ -369,6 +370,20 @@ mod tests {
 
         let ids: Vec<_> = groups.iter().map(|group| group.id.as_str()).collect();
         assert_eq!(ids, vec!["a", "b", "c"]);
+    }
+
+    #[test]
+    fn list_orders_the_names_naturally_ignoring_case() {
+        let (_tx, rx) = watch::channel(snapshot(vec![
+            group("1", "Room 10"),
+            group("2", "room 2"),
+            group("3", "Kitchen"),
+            group("4", "attic"),
+        ]));
+
+        let groups = service(rx).list();
+
+        assert_eq!(names(&groups), vec!["attic", "Kitchen", "room 2", "Room 10"]);
     }
 
     #[test]

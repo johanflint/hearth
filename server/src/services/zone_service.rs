@@ -1,3 +1,4 @@
+use super::natural_order::natural_cmp;
 use crate::domain::{Event, Owner, Zone, ZoneChanged};
 use crate::flow_registry::{FlowRegistry, FlowSummary};
 use crate::repositories::{
@@ -32,7 +33,7 @@ impl ZoneService {
         let store_snapshot = self.snapshot_rx.borrow().clone(); // Cheap: clones the Arc<ZoneMap>
         let mut zones: Vec<_> = store_snapshot.zones.values().cloned().collect();
         // First sort by name, then by id
-        zones.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+        zones.sort_by(|a, b| natural_cmp(&a.name, &b.name).then_with(|| a.id.cmp(&b.id)));
         zones
     }
 
@@ -403,6 +404,20 @@ mod tests {
 
         let ids: Vec<_> = zones.iter().map(|zone| zone.id.as_str()).collect();
         assert_eq!(ids, vec!["a", "b", "c"]);
+    }
+
+    #[test]
+    fn list_orders_the_names_naturally_ignoring_case() {
+        let (_tx, rx) = watch::channel(snapshot(vec![
+            zone("1", "Floor 10"),
+            zone("2", "floor 2"),
+            zone("3", "Garden"),
+            zone("4", "attic"),
+        ]));
+
+        let zones = service(rx).list();
+
+        assert_eq!(names(&zones), vec!["attic", "floor 2", "Floor 10", "Garden"]);
     }
 
     #[test]

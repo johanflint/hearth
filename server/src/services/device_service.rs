@@ -1,3 +1,4 @@
+use super::natural_order::natural_cmp;
 use crate::domain::Device;
 use crate::store::{DeviceUpdate, StoreSnapshot};
 use std::sync::Arc;
@@ -23,7 +24,7 @@ impl DeviceService {
     pub fn list(&self) -> Vec<Arc<Device>> {
         let device_map = self.snapshot_rx.borrow().devices.clone();
         let mut devices: Vec<_> = device_map.values().cloned().collect();
-        devices.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+        devices.sort_by(|a, b| natural_cmp(&a.name, &b.name).then_with(|| a.id.cmp(&b.id)));
         devices
     }
 
@@ -87,6 +88,20 @@ mod tests {
         let devices = device_service(rx).list();
 
         assert_eq!(ids(&devices), vec!["a", "b", "c"]);
+    }
+
+    #[test]
+    fn list_orders_the_names_naturally_ignoring_case() {
+        let (_tx, rx) = watch::channel(snapshot(vec![
+            device("1", "Lamp 10"),
+            device("2", "lamp 2"),
+            device("3", "Ceiling"),
+            device("4", "bureau"),
+        ]));
+
+        let devices = device_service(rx).list();
+
+        assert_eq!(ids(&devices), vec!["4", "3", "2", "1"]);
     }
 
     #[test]
