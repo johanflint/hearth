@@ -89,6 +89,11 @@ ThemeData hearthTheme(Brightness brightness) {
   final disabledFill = scheme.onSurface.withValues(alpha: 0.12);
   final disabledContent = scheme.onSurface.withValues(alpha: 0.38);
 
+  final inputShape = OutlineInputBorder(
+    borderRadius: BorderRadius.circular(Radii.control),
+    borderSide: BorderSide.none,
+  );
+
   return ThemeData(
     useMaterial3: true,
     brightness: brightness,
@@ -122,6 +127,19 @@ ThemeData hearthTheme(Brightness brightness) {
       elevation: 0,
       pressElevation: 0,
       surfaceTintColor: Colors.transparent,
+    ),
+    inputDecorationTheme: InputDecorationThemeData(
+      filled: true,
+      fillColor: scheme.surfaceContainerHigh,
+      isDense: true,
+      contentPadding: const EdgeInsets.symmetric(horizontal: Spacing.lg, vertical: Spacing.sm),
+      hintStyle: text.bodyLarge?.copyWith(color: scheme.onSurfaceVariant),
+      prefixIconColor: scheme.onSurfaceVariant,
+      // Material's default is 48x48 with the icon centered; the icon's own padding sets the gaps
+      prefixIconConstraints: const BoxConstraints(minHeight: 40),
+      border: inputShape,
+      // Without a border, focus would be invisible
+      focusedBorder: inputShape.copyWith(borderSide: BorderSide(color: scheme.primary, width: 1.5)),
     ),
     dividerTheme: DividerThemeData(color: scheme.outlineVariant, space: 1, thickness: 1),
     // Primary action: ember fill
