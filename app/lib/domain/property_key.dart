@@ -51,4 +51,6 @@ extension DeviceProperties on Device {
 
     return Connectivity.values.asNameMap()[connectivity.value] ?? .unknown;
   }
+
+  bool get isUnreachable => connectivity == .disconnected;
 }

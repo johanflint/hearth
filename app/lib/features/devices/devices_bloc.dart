@@ -82,6 +82,5 @@ class DevicesState {
   final Map<String, Device> devices;
   final List<Group> groups;
 
-  int get disconnectedCount =>
-      devices.values.where((device) => device.connectivity == .disconnected).length;
+  int get disconnectedCount => devices.values.where((device) => device.isUnreachable).length;
 }

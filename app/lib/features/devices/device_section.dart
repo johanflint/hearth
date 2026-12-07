@@ -19,8 +19,9 @@ List<DeviceSection> sectionsFor(
   List<Group> groups,
   DeviceFilter filter, {
   String search = '',
+  bool unreachableOnly = false,
 }) {
-  final visible = visibleDevices(devices, filter, search: search);
+  final visible = visibleDevices(devices, filter, search: search, unreachableOnly: unreachableOnly);
   return switch (filter.sectionBy) {
     .group => _sectionsByGroup(visible, groups),
     .type => _sectionsByType(visible.values),

@@ -1,4 +1,5 @@
 import 'package:hearth_app/domain/device.dart';
+import 'package:hearth_app/domain/property_key.dart';
 
 enum DeviceFilter {
   all(null, .group),
@@ -22,12 +23,15 @@ Map<String, Device> visibleDevices(
   Map<String, Device> devices,
   DeviceFilter filter, {
   String search = '',
+  bool unreachableOnly = false,
 }) {
   final query = search.trim().toLowerCase();
   return {
-    for (final entry in devices.entries)
-      if (filter.matches(entry.value.type) && entry.value.name.toLowerCase().contains(query))
-        entry.key: entry.value,
+    for (final MapEntry(:key, value: device) in devices.entries)
+      if (filter.matches(device.type) &&
+          device.name.toLowerCase().contains(query) &&
+          (!unreachableOnly || device.isUnreachable))
+        key: device,
   };
 }
 
@@ -38,8 +42,13 @@ Map<DeviceFilter, int> countsFor(Iterable<Device> devices) => {
 };
 
 /// The number of devices per filter whose name matches [search].
-Map<DeviceFilter, int> matchCountsFor(Map<String, Device> devices, String search) =>
-    countsFor(visibleDevices(devices, .all, search: search).values);
+Map<DeviceFilter, int> matchCountsFor(
+  Map<String, Device> devices,
+  String search, {
+  bool unreachableOnly = false,
+}) => countsFor(
+  visibleDevices(devices, .all, search: search, unreachableOnly: unreachableOnly).values,
+);
 
 /// [DeviceFilter.all], plus every filter that has devices.
 List<DeviceFilter> availableFilters(Map<DeviceFilter, int> counts) => [

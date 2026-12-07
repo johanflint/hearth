@@ -14,13 +14,15 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Device name and type, as the server sends them.
-typedef Entry = ({String name, String type});
+/// Device name, type and connectivity, as the server sends them.
+typedef Entry = ({String name, String type, String? connectivity});
 
-const light = (name: 'Desk lamp', type: 'light');
-const sensor = (name: 'Hall sensor', type: 'motionSensor');
-const remote = (name: 'Bedside remote', type: 'remote');
-const door = (name: 'Front door', type: 'contactSensor');
+const light = (name: 'Desk lamp', type: 'light', connectivity: null);
+const sensor = (name: 'Hall sensor', type: 'motionSensor', connectivity: null);
+const remote = (name: 'Bedside remote', type: 'remote', connectivity: null);
+const lost = (name: 'Lost lamp', type: 'light', connectivity: 'disconnected');
+const found = (name: 'Lost lamp', type: 'light', connectivity: 'connected');
+const door = (name: 'Front door', type: 'contactSensor', connectivity: null);
 
 String snapshotOf(List<Entry> entries) {
   final devices = [
@@ -33,7 +35,17 @@ String snapshotOf(List<Entry> entries) {
         'productName': 'Hue product',
         'name': entry.name,
         'claimable': false,
-        'properties': <Object?>[],
+        'properties': [
+          if (entry.connectivity != null)
+            {
+              'name': 'connectivity',
+              'propertyType': 'connectivity',
+              'readonly': true,
+              'kind': 'enum',
+              'value': entry.connectivity,
+              'allowedValues': ['connected', 'issues', 'disconnected', 'unknown'],
+            },
+        ],
       },
   ];
   return 'event: snapshot\ndata: ${jsonEncode({'devices': devices})}\n\n';
@@ -219,6 +231,112 @@ void main() {
     await unmountPage(tester);
     // Lets the retry delay of the closed bloc run out
     await tester.pump(const Duration(seconds: 3));
+  });
+
+  group('unreachable', () {
+    Future<void> send(WidgetTester tester, Connection connection, List<Entry> entries) async {
+      connection.send(snapshotOf(entries));
+      await tester.pump();
+      await tester.pump();
+    }
+
+    testWidgets('has no pill while every device is reachable', (tester) async {
+      final connection = await pumpPage(tester);
+      await send(tester, connection, [light, found]);
+
+      expect(find.textContaining('unreachable'), findsNothing);
+
+      await unmountPage(tester);
+    });
+
+    testWidgets('shows only the unreachable devices until tapped again', (tester) async {
+      final connection = await pumpPage(tester);
+      await send(tester, connection, [light, lost, sensor]);
+
+      await tester.tap(find.text('1 unreachable'));
+      await tester.pump();
+      expect(find.text('Lost lamp'), findsOneWidget);
+      expect(find.text('Desk lamp'), findsNothing);
+      expect(find.text('All 1', findRichText: true), findsOneWidget);
+
+      await tester.tap(find.text('1 unreachable'));
+      await tester.pump();
+      expect(find.text('Desk lamp'), findsOneWidget);
+      expect(find.text('Hall sensor'), findsOneWidget);
+
+      await unmountPage(tester);
+    });
+
+    testWidgets('combines with the search', (tester) async {
+      final connection = await pumpPage(tester);
+      await send(tester, connection, [
+        light,
+        lost,
+        (name: 'Lost sensor', type: 'motionSensor', connectivity: 'disconnected'),
+      ]);
+
+      await tester.tap(find.text('2 unreachable'));
+      await search(tester, 'sensor');
+
+      expect(find.text('Lost sensor'), findsOneWidget);
+      expect(find.text('Lost lamp'), findsNothing);
+
+      await unmountPage(tester);
+    });
+
+    testWidgets('lets go when the last unreachable device returns, for good', (tester) async {
+      final connection = await pumpPage(tester);
+      await send(tester, connection, [light, lost, sensor]);
+      await tester.tap(find.text('1 unreachable'));
+      await tester.pump();
+
+      await send(tester, connection, [light, found, sensor]);
+      expect(find.text('Desk lamp'), findsOneWidget);
+      expect(find.textContaining('unreachable'), findsNothing);
+
+      await send(tester, connection, [light, lost, sensor]);
+      expect(find.text('Desk lamp'), findsOneWidget);
+
+      await unmountPage(tester);
+    });
+
+    testWidgets('does not move the search field when the pill appears or is toggled', (
+      tester,
+    ) async {
+      final connection = await pumpPage(tester);
+      await send(tester, connection, [light, found]);
+      final top = tester.getTopLeft(find.byType(TextField)).dy;
+
+      await send(tester, connection, [light, lost]);
+      expect(find.text('1 unreachable'), findsOneWidget);
+      expect(tester.getTopLeft(find.byType(TextField)).dy, top);
+
+      await tester.tap(find.text('1 unreachable'));
+      await tester.pump();
+      expect(tester.getTopLeft(find.byType(TextField)).dy, top);
+
+      await unmountPage(tester);
+    });
+
+    testWidgets('keeps the pill while reconnecting, as the filter stays applied', (tester) async {
+      final connection = await pumpPage(tester);
+      await send(tester, connection, [light, lost]);
+      await tester.tap(find.text('1 unreachable'));
+      await tester.pump();
+
+      await connection.drop(tester);
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.textContaining('reconnecting…', findRichText: true), findsOneWidget);
+      expect(find.text('1 unreachable'), findsOneWidget);
+      expect(find.text('Desk lamp'), findsNothing);
+      // The pill is its own shape, so a dot after it could dangle at a wrapped line end
+      expect(find.textContaining('·', findRichText: true), findsNothing);
+
+      await unmountPage(tester);
+      await tester.pump(const Duration(seconds: 3));
+    });
   });
 
   group('without devices', () {
