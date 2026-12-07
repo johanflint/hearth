@@ -134,11 +134,21 @@ class _SearchState extends State<_Search> {
     listener: (_, state) => _controller.text = state.search,
     child: TextField(
       controller: _controller,
-      decoration: const InputDecoration(
+      decoration: InputDecoration(
         hintText: 'Search devices',
-        prefixIcon: Padding(
+        prefixIcon: const Padding(
           padding: EdgeInsetsDirectional.only(start: Spacing.md, end: Spacing.xs),
           child: Icon(Icons.search, size: 20),
+        ),
+        suffixIcon: ValueListenableBuilder(
+          valueListenable: _controller,
+          builder: (context, value, _) => value.text.isEmpty
+              ? const SizedBox.shrink()
+              : IconButton(
+                  icon: const Icon(Icons.clear, size: 20),
+                  tooltip: 'Clear search',
+                  onPressed: context.read<DeviceFilterCubit>().clearSearch,
+                ),
         ),
       ),
       textInputAction: .search,
@@ -317,7 +327,7 @@ class _NoMatches extends StatelessWidget {
     title: 'No matches for "$search"',
     message: 'Check the spelling, or try part of the name.',
     action: TextButton(
-      onPressed: () => context.read<DeviceFilterCubit>().search(''),
+      onPressed: () => context.read<DeviceFilterCubit>().clearSearch(),
       child: const Text('Clear search'),
     ),
   );

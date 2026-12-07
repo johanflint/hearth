@@ -8,6 +8,8 @@ class DeviceFilterCubit extends Cubit<DeviceFilterState> {
   void select(DeviceFilter type) => emit(DeviceFilterState(type: type, search: state.search));
 
   void search(String search) => emit(DeviceFilterState(type: state.type, search: search));
+
+  void clearSearch() => search('');
 }
 
 @immutable

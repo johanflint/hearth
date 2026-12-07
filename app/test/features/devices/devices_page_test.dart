@@ -381,6 +381,59 @@ void main() {
       await unmountPage(tester);
     });
 
+    testWidgets('shows the clear button in the field only while it has text', (tester) async {
+      final connection = await pumpPage(tester);
+      connection.send(snapshotOf([light, sensor]));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byTooltip('Clear search'), findsNothing);
+
+      await search(tester, 'desk');
+      expect(find.byTooltip('Clear search'), findsOneWidget);
+
+      await search(tester, '');
+      expect(find.byTooltip('Clear search'), findsNothing);
+
+      await unmountPage(tester);
+    });
+
+    testWidgets('clears the search with the button in the field', (tester) async {
+      final connection = await pumpPage(tester);
+      connection.send(snapshotOf([light, sensor]));
+      await tester.pump();
+      await tester.pump();
+      await search(tester, 'desk');
+      expect(find.text('Hall sensor'), findsNothing);
+
+      await tester.tap(find.byTooltip('Clear search'));
+      await tester.pump();
+
+      expect(tester.widget<TextField>(find.byType(TextField)).controller?.text, isEmpty);
+      expect(find.byTooltip('Clear search'), findsNothing);
+      expect(find.text('Desk lamp'), findsOneWidget);
+      expect(find.text('Hall sensor'), findsOneWidget);
+
+      await unmountPage(tester);
+    });
+
+    testWidgets('keeps the focus in the field when clearing with the button', (tester) async {
+      final connection = await pumpPage(tester);
+      connection.send(snapshotOf([light, sensor]));
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byType(TextField));
+      await search(tester, 'desk');
+      final field = tester.state<EditableTextState>(find.byType(EditableText));
+      expect(field.widget.focusNode.hasFocus, isTrue);
+
+      await tester.tap(find.byTooltip('Clear search'));
+      await tester.pump();
+
+      expect(field.widget.focusNode.hasFocus, isTrue);
+
+      await unmountPage(tester);
+    });
+
     testWidgets('keeps the search in the field when the devices return', (tester) async {
       final connection = await pumpPage(tester);
       connection.send(snapshotOf([light, sensor]));
