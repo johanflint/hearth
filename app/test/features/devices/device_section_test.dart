@@ -193,4 +193,26 @@ void main() {
       ]);
     });
   });
+
+  group('sectionsFor with a search', () {
+    test('leaves out the devices that do not match', () {
+      final groups = [
+        groupWith('Kitchen', {'a', 'b'}),
+      ];
+
+      expect(summary(sectionsFor(devicesOf(['a', 'b', 'c']), groups, .all, search: 'light b')), [
+        'Kitchen: b',
+      ]);
+    });
+
+    test('drops the sections without matches when sectioned by type', () {
+      final devices = devicesOfTypes({'a': .motionSensor, 'b': .contactSensor});
+
+      expect(summary(sectionsFor(devices, [], .sensors, search: 'light a')), ['Motion sensors: a']);
+    });
+
+    test('is empty when nothing matches', () {
+      expect(sectionsFor(devicesOf(['a']), [], .all, search: 'kitchen'), isEmpty);
+    });
+  });
 }

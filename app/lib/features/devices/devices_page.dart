@@ -19,7 +19,7 @@ class DevicesPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return BlocProvider(
-      create: (_) => DeviceFilterCubit(.all),
+      create: (_) => DeviceFilterCubit(const DeviceFilterState()),
       child: BlocSelector<DevicesBloc, DevicesState, bool>(
         selector: (state) => state.devices.isNotEmpty,
         builder: (context, hasDevices) {
@@ -35,7 +35,12 @@ class DevicesPage extends StatelessWidget {
                       spacing: Spacing.xl,
                       children: [
                         const _Header(),
-                        if (hasDevices) const _Filters(),
+                        if (hasDevices)
+                          const Column(
+                            crossAxisAlignment: .stretch,
+                            spacing: Spacing.sm, // + 8px chip tap padding = 16px visible
+                            children: [_Search(), _Filters()],
+                          ),
                         const _DeviceSections(),
                       ],
                     ),
@@ -103,16 +108,68 @@ class _Header extends StatelessWidget {
   }
 }
 
+class _Search extends StatefulWidget {
+  const _Search();
+
+  @override
+  State<_Search> createState() => _SearchState();
+}
+
+class _SearchState extends State<_Search> {
+  // Starts from the cubit, as the field is rebuilt when the devices disappear and return
+  late final _controller = TextEditingController(
+    text: context.read<DeviceFilterCubit>().state.search,
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  // The cubit owns the search; this follows it when it changes elsewhere
+  @override
+  Widget build(BuildContext context) => BlocListener<DeviceFilterCubit, DeviceFilterState>(
+    listenWhen: (_, current) => current.search != _controller.text,
+    listener: (_, state) => _controller.text = state.search,
+    child: TextField(
+      controller: _controller,
+      decoration: InputDecoration(
+        hintText: 'Search devices',
+        prefixIcon: const Padding(
+          padding: EdgeInsetsDirectional.only(start: Spacing.md, end: Spacing.xs),
+          child: Icon(Icons.search, size: 20),
+        ),
+        suffixIcon: ValueListenableBuilder(
+          valueListenable: _controller,
+          builder: (context, value, _) => value.text.isEmpty
+              ? const SizedBox.shrink()
+              : IconButton(
+                  icon: const Icon(Icons.clear, size: 20),
+                  tooltip: 'Clear search',
+                  onPressed: context.read<DeviceFilterCubit>().clearSearch,
+                ),
+        ),
+      ),
+      textInputAction: .search,
+      onChanged: context.read<DeviceFilterCubit>().search,
+      onTapOutside: (_) => FocusScope.of(context).unfocus(),
+    ),
+  );
+}
+
 class _Filters extends StatelessWidget {
   const _Filters();
 
   @override
   Widget build(BuildContext context) {
     final devices = context.select((DevicesBloc bloc) => bloc.state.devices);
-    final counts = countsFor(devices.values);
-    final selected = effectiveFilter(context.watch<DeviceFilterCubit>().state, counts);
+    final DeviceFilterState(:type, :search) = context.watch<DeviceFilterCubit>().state;
+    final counts = matchCountsFor(devices, search);
+    final selected = effectiveFilter(type, counts);
 
     return DeviceFilterBar(
+      filters: availableFilters(counts),
       counts: counts,
       selected: selected,
       onSelected: context.read<DeviceFilterCubit>().select,
@@ -125,7 +182,7 @@ class _DeviceSections extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final deviceFilter = context.watch<DeviceFilterCubit>().state;
+    final DeviceFilterState(:type, :search) = context.watch<DeviceFilterCubit>().state;
 
     return BlocSelector<
       DevicesBloc,
@@ -139,14 +196,23 @@ class _DeviceSections extends StatelessWidget {
           return status == .live ? const _NoDevices() : const _Connecting();
         }
 
-        final filter = effectiveFilter(deviceFilter, countsFor(devices.values));
+        final counts = matchCountsFor(devices, search);
+        final sections = sectionsFor(
+          devices,
+          groups,
+          effectiveFilter(type, counts),
+          search: search,
+        );
+        if (sections.isEmpty) {
+          return _NoMatches(search: search.trim());
+        }
 
         return Clock(
           builder: (context, now) => Column(
             crossAxisAlignment: .stretch,
             spacing: Spacing.xl,
             children: [
-              for (final section in sectionsFor(devices, groups, filter))
+              for (final section in sections)
                 Section(
                   title: section.title,
                   child: _DeviceCard(section.devices, now: now),
@@ -242,6 +308,40 @@ class _NoDevices extends StatelessWidget {
   const _NoDevices();
 
   @override
+  Widget build(BuildContext context) => const _EmptyState(
+    icon: Icons.devices_other_outlined,
+    title: 'No devices yet',
+    message: 'Devices show up here as soon as Hearth discovers them.',
+  );
+}
+
+/// Search yields no results.
+class _NoMatches extends StatelessWidget {
+  const _NoMatches({required this.search});
+
+  final String search;
+
+  @override
+  Widget build(BuildContext context) => _EmptyState(
+    icon: Icons.search_off,
+    title: 'No matches for "$search"',
+    message: 'Check the spelling, or try part of the name.',
+    action: TextButton(
+      onPressed: () => context.read<DeviceFilterCubit>().clearSearch(),
+      child: const Text('Clear search'),
+    ),
+  );
+}
+
+class _EmptyState extends StatelessWidget {
+  const _EmptyState({required this.icon, required this.title, required this.message, this.action});
+
+  final IconData icon;
+  final String title;
+  final String message;
+  final Widget? action;
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
@@ -260,16 +360,17 @@ class _NoDevices extends StatelessWidget {
               ),
               child: SizedBox.square(
                 dimension: 56,
-                child: Icon(Icons.devices_other_outlined, color: scheme.onSurfaceVariant),
+                child: Icon(icon, color: scheme.onSurfaceVariant),
               ),
             ),
             const SizedBox(height: Spacing.xs),
-            Text('No devices yet', style: theme.textTheme.titleMedium),
+            Text(title, textAlign: .center, style: theme.textTheme.titleMedium),
             Text(
-              'Devices show up here as soon as Hearth discovers them.',
+              message,
               textAlign: .center,
               style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
             ),
+            ?action,
           ],
         ),
       ),

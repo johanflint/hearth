@@ -90,6 +90,11 @@ List<String> sectionTitles(WidgetTester tester) => [
   for (final section in tester.widgetList<Section>(find.byType(Section))) section.title,
 ];
 
+Future<void> search(WidgetTester tester, String text) async {
+  await tester.enterText(find.byType(TextField), text);
+  await tester.pump();
+}
+
 // Removing the page closes the bloc, which cancels the connection and its idle timer. This has to
 // happen in the test body, as pending timers are verified before teardowns run.
 Future<void> unmountPage(WidgetTester tester) async {
@@ -270,6 +275,182 @@ void main() {
       expect(find.text('No devices yet'), findsNothing);
       expect(find.text('Desk lamp'), findsOneWidget);
       expect(find.text('Lights 1', findRichText: true), findsOneWidget);
+
+      await unmountPage(tester);
+    });
+  });
+
+  group('search', () {
+    testWidgets('shows only the devices whose name matches', (tester) async {
+      final connection = await pumpPage(tester);
+      connection.send(snapshotOf([light, sensor, door]));
+      await tester.pump();
+      await tester.pump();
+
+      await search(tester, 'door');
+
+      expect(find.text('Front door'), findsOneWidget);
+      expect(find.text('Desk lamp'), findsNothing);
+      expect(find.text('Hall sensor'), findsNothing);
+
+      await unmountPage(tester);
+    });
+
+    testWidgets('counts the matches on the pills, hiding pills without matches', (tester) async {
+      final connection = await pumpPage(tester);
+      connection.send(snapshotOf([light, sensor, door]));
+      await tester.pump();
+      await tester.pump();
+
+      await search(tester, 'o');
+
+      expect(find.text('All 2', findRichText: true), findsOneWidget);
+      expect(find.text('Sensors 2', findRichText: true), findsOneWidget);
+      expect(find.textContaining('Lights'), findsNothing);
+
+      await unmountPage(tester);
+    });
+
+    testWidgets('shows the matches of other types when the selected type has none', (tester) async {
+      final connection = await pumpPage(tester);
+      connection.send(snapshotOf([light, sensor]));
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.textContaining('Lights'));
+      await tester.pump();
+
+      await search(tester, 'sen');
+
+      expect(find.text('Hall sensor'), findsOneWidget);
+      expect(find.text('Desk lamp'), findsNothing);
+      expect(find.textContaining('No matches'), findsNothing);
+      expect(isSelected(tester, 'All'), isTrue);
+
+      await unmountPage(tester);
+    });
+
+    testWidgets('selects the type again when the search is cleared', (tester) async {
+      final connection = await pumpPage(tester);
+      connection.send(snapshotOf([light, sensor]));
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.textContaining('Lights'));
+      await tester.pump();
+      await search(tester, 'sen');
+
+      await search(tester, '');
+
+      expect(find.text('Desk lamp'), findsOneWidget);
+      expect(find.text('Hall sensor'), findsNothing);
+      expect(isSelected(tester, 'Lights'), isTrue);
+
+      await unmountPage(tester);
+    });
+
+    testWidgets('says so when nothing matches', (tester) async {
+      final connection = await pumpPage(tester);
+      connection.send(snapshotOf([light, sensor]));
+      await tester.pump();
+      await tester.pump();
+
+      await search(tester, ' kitchen ');
+
+      expect(find.text('No matches for "kitchen"'), findsOneWidget);
+      expect(find.byType(Section), findsNothing);
+      expect(find.text('All 0', findRichText: true), findsOneWidget);
+      expect(find.byType(TextField), findsOneWidget);
+
+      await unmountPage(tester);
+    });
+
+    testWidgets('clears the field and shows the devices again on clear search', (tester) async {
+      final connection = await pumpPage(tester);
+      connection.send(snapshotOf([light, sensor]));
+      await tester.pump();
+      await tester.pump();
+      await search(tester, 'kitchen');
+
+      await tester.tap(find.text('Clear search'));
+      await tester.pump();
+
+      expect(tester.widget<TextField>(find.byType(TextField)).controller?.text, isEmpty);
+      expect(find.textContaining('No matches'), findsNothing);
+      expect(find.text('Desk lamp'), findsOneWidget);
+      expect(find.text('Hall sensor'), findsOneWidget);
+
+      await unmountPage(tester);
+    });
+
+    testWidgets('shows the clear button in the field only while it has text', (tester) async {
+      final connection = await pumpPage(tester);
+      connection.send(snapshotOf([light, sensor]));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byTooltip('Clear search'), findsNothing);
+
+      await search(tester, 'desk');
+      expect(find.byTooltip('Clear search'), findsOneWidget);
+
+      await search(tester, '');
+      expect(find.byTooltip('Clear search'), findsNothing);
+
+      await unmountPage(tester);
+    });
+
+    testWidgets('clears the search with the button in the field', (tester) async {
+      final connection = await pumpPage(tester);
+      connection.send(snapshotOf([light, sensor]));
+      await tester.pump();
+      await tester.pump();
+      await search(tester, 'desk');
+      expect(find.text('Hall sensor'), findsNothing);
+
+      await tester.tap(find.byTooltip('Clear search'));
+      await tester.pump();
+
+      expect(tester.widget<TextField>(find.byType(TextField)).controller?.text, isEmpty);
+      expect(find.byTooltip('Clear search'), findsNothing);
+      expect(find.text('Desk lamp'), findsOneWidget);
+      expect(find.text('Hall sensor'), findsOneWidget);
+
+      await unmountPage(tester);
+    });
+
+    testWidgets('keeps the focus in the field when clearing with the button', (tester) async {
+      final connection = await pumpPage(tester);
+      connection.send(snapshotOf([light, sensor]));
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byType(TextField));
+      await search(tester, 'desk');
+      final field = tester.state<EditableTextState>(find.byType(EditableText));
+      expect(field.widget.focusNode.hasFocus, isTrue);
+
+      await tester.tap(find.byTooltip('Clear search'));
+      await tester.pump();
+
+      expect(field.widget.focusNode.hasFocus, isTrue);
+
+      await unmountPage(tester);
+    });
+
+    testWidgets('keeps the search in the field when the devices return', (tester) async {
+      final connection = await pumpPage(tester);
+      connection.send(snapshotOf([light, sensor]));
+      await tester.pump();
+      await tester.pump();
+      await search(tester, 'desk');
+
+      connection.send(snapshotOf([]));
+      await tester.pump();
+      await tester.pump();
+      connection.send(snapshotOf([light, sensor]));
+      await tester.pump();
+      await tester.pump();
+
+      expect(tester.widget<TextField>(find.byType(TextField)).controller?.text, 'desk');
+      expect(find.text('Desk lamp'), findsOneWidget);
+      expect(find.text('Hall sensor'), findsNothing);
 
       await unmountPage(tester);
     });

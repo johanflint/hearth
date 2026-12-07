@@ -3,13 +3,13 @@ import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/features/devices/device_filter.dart';
 import 'package:hearth_app/features/devices/device_filter_cubit.dart';
 
-Device deviceOf(String id, DeviceType type) => Device(
+Device deviceOf(String id, DeviceType type, {String? name}) => Device(
   id: id,
   type: type,
   manufacturer: 'Signify',
   modelId: 'LCA001',
   productName: 'Hue color lamp',
-  name: 'Device $id',
+  name: name ?? 'Device $id',
   claimable: false,
   properties: const {},
 );
@@ -74,6 +74,39 @@ void main() {
     });
   });
 
+  group('visibleDevices with a search', () {
+    final devices = {
+      'a': deviceOf('a', .light, name: 'Desk lamp'),
+      'b': deviceOf('b', .motionSensor, name: 'Hall sensor'),
+      'c': deviceOf('c', .light, name: 'Hall ceiling'),
+    };
+
+    test('keeps the devices whose name contains the search, in order', () {
+      expect(visibleDevices(devices, .all, search: 'hall').keys, ['b', 'c']);
+    });
+
+    test('ignores case', () {
+      expect(visibleDevices(devices, .all, search: 'DESK').keys, ['a']);
+    });
+
+    test('ignores surrounding whitespace', () {
+      expect(visibleDevices(devices, .all, search: '  desk ').keys, ['a']);
+      expect(visibleDevices(devices, .all, search: '   ').keys, ['a', 'b', 'c']);
+    });
+
+    test('keeps only devices that match both the filter and the search', () {
+      expect(visibleDevices(devices, .lights, search: 'hall').keys, ['c']);
+    });
+
+    test('is empty when no name matches', () {
+      expect(visibleDevices(devices, .all, search: 'kitchen'), isEmpty);
+    });
+
+    test('is empty when the search matches only other types', () {
+      expect(visibleDevices(devices, .lights, search: 'sensor'), isEmpty);
+    });
+  });
+
   group('countsFor', () {
     test('counts zero for every filter without devices', () {
       expect(countsFor([]), {for (final filter in DeviceFilter.values) filter: 0});
@@ -106,6 +139,41 @@ void main() {
     });
   });
 
+  group('matchCountsFor', () {
+    test('counts only the devices whose name matches, per filter', () {
+      final devices = {
+        'a': deviceOf('a', .light, name: 'Hall lamp'),
+        'b': deviceOf('b', .motionSensor, name: 'Hall sensor'),
+        'c': deviceOf('c', .light, name: 'Desk lamp'),
+      };
+
+      expect(matchCountsFor(devices, 'hall'), {
+        DeviceFilter.all: 2,
+        DeviceFilter.lights: 1,
+        DeviceFilter.sensors: 1,
+        DeviceFilter.remotes: 0,
+        DeviceFilter.switches: 0,
+        DeviceFilter.unknown: 0,
+      });
+    });
+  });
+
+  group('availableFilters', () {
+    test('has only all without devices', () {
+      expect(availableFilters(countsFor([])), <DeviceFilter>[.all]);
+    });
+
+    test('has all and every filter with devices, in filter order', () {
+      final counts = countsFor(devicesOf({'a': .remote, 'b': .light}).values);
+
+      expect(availableFilters(counts), <DeviceFilter>[.all, .lights, .remotes]);
+    });
+
+    test('skips filters missing from the counts', () {
+      expect(availableFilters({DeviceFilter.lights: 1}), <DeviceFilter>[.all, .lights]);
+    });
+  });
+
   group('effectiveFilter', () {
     final counts = countsFor(devicesOf({'a': .light, 'b': .light, 'c': .remote}).values);
 
@@ -131,18 +199,42 @@ void main() {
   });
 
   group('DeviceFilterCubit', () {
-    test('starts with the given filter', () {
-      expect(DeviceFilterCubit(.all).state, DeviceFilter.all);
-    });
+    /// Each state as `type "search"`, which reads well in a failing expectation.
+    String summary(DeviceFilterState state) => '${state.type.name} "${state.search}"';
 
-    test('emits the selected filter', () {
-      final cubit = DeviceFilterCubit(.all);
+    test('starts with the given state', () {
+      final cubit = DeviceFilterCubit(const DeviceFilterState(type: .lights, search: 'desk'));
       addTearDown(cubit.close);
 
-      expectLater(cubit.stream, emitsInOrder([DeviceFilter.lights, DeviceFilter.all]));
+      expect(summary(cubit.state), 'lights "desk"');
+    });
+
+    test('starts with all and no search by default', () {
+      expect(summary(const DeviceFilterState()), 'all ""');
+    });
+
+    test('keeps the search when selecting a filter', () async {
+      final cubit = DeviceFilterCubit(const DeviceFilterState(search: 'desk'));
+      addTearDown(cubit.close);
+
+      final states = cubit.stream.map(summary).take(2).toList();
       cubit
         ..select(.lights)
         ..select(.all);
+
+      expect(await states, ['lights "desk"', 'all "desk"']);
+    });
+
+    test('keeps the filter when searching', () async {
+      final cubit = DeviceFilterCubit(const DeviceFilterState(type: .lights));
+      addTearDown(cubit.close);
+
+      final states = cubit.stream.map(summary).take(2).toList();
+      cubit
+        ..search('de')
+        ..search('');
+
+      expect(await states, ['lights "de"', 'lights ""']);
     });
   });
 }

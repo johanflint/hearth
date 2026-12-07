@@ -17,9 +17,10 @@ class DeviceSection {
 List<DeviceSection> sectionsFor(
   Map<String, Device> devices,
   List<Group> groups,
-  DeviceFilter filter,
-) {
-  final visible = visibleDevices(devices, filter);
+  DeviceFilter filter, {
+  String search = '',
+}) {
+  final visible = visibleDevices(devices, filter, search: search);
   return switch (filter.sectionBy) {
     .group => _sectionsByGroup(visible, groups),
     .type => _sectionsByType(visible.values),

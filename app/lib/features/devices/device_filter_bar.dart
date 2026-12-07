@@ -6,11 +6,14 @@ import 'package:material_ui/material_ui.dart';
 class DeviceFilterBar extends StatelessWidget {
   const DeviceFilterBar({
     super.key,
+    required this.filters,
     required this.counts,
     required this.selected,
     required this.onSelected,
   });
 
+  /// The filters to show, in order.
+  final List<DeviceFilter> filters;
   final Map<DeviceFilter, int> counts;
   final DeviceFilter selected;
   final ValueChanged<DeviceFilter> onSelected;
@@ -22,14 +25,13 @@ class DeviceFilterBar extends StatelessWidget {
       child: Row(
         spacing: Spacing.sm,
         children: [
-          for (final filter in DeviceFilter.values)
-            if (filter == .all || (counts[filter] ?? 0) > 0)
-              _CountPill(
-                label: filter.toLabel(),
-                count: counts[filter] ?? 0,
-                selected: filter == selected,
-                onSelected: () => onSelected(filter),
-              ),
+          for (final filter in filters)
+            _CountPill(
+              label: filter.toLabel(),
+              count: counts[filter] ?? 0,
+              selected: filter == selected,
+              onSelected: () => onSelected(filter),
+            ),
         ],
       ),
     );
