@@ -1,9 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hearth_app/domain/device.dart';
+import 'package:hearth_app/domain/property.dart';
 import 'package:hearth_app/features/devices/device_filter.dart';
 import 'package:hearth_app/features/devices/device_filter_cubit.dart';
 
-Device deviceOf(String id, DeviceType type, {String? name}) => Device(
+Device deviceOf(String id, DeviceType type, {String? name, String? connectivity}) => Device(
   id: id,
   type: type,
   manufacturer: 'Signify',
@@ -11,7 +12,16 @@ Device deviceOf(String id, DeviceType type, {String? name}) => Device(
   productName: 'Hue color lamp',
   name: name ?? 'Device $id',
   claimable: false,
-  properties: const {},
+  properties: {
+    if (connectivity != null)
+      'connectivity': EnumValueProperty(
+        name: 'connectivity',
+        type: .connectivity,
+        readonly: true,
+        value: connectivity,
+        allowedValues: const ['connected', 'issues', 'disconnected', 'unknown'],
+      ),
+  },
 );
 
 Map<String, Device> devicesOf(Map<String, DeviceType> types) => {
@@ -107,6 +117,30 @@ void main() {
     });
   });
 
+  group('visibleDevices when unreachable only', () {
+    final devices = {
+      'a': deviceOf('a', .light, name: 'Hall lamp', connectivity: 'disconnected'),
+      'b': deviceOf('b', .motionSensor, name: 'Hall sensor', connectivity: 'disconnected'),
+      'c': deviceOf('c', .light, name: 'Desk lamp', connectivity: 'connected'),
+      'd': deviceOf('d', .light, name: 'Hue lamp', connectivity: 'issues'),
+      'e': deviceOf('e', .light, name: 'Old lamp'),
+    };
+
+    test('keeps only the disconnected devices', () {
+      expect(visibleDevices(devices, .all, unreachableOnly: true).keys, ['a', 'b']);
+    });
+
+    test('keeps everything when off', () {
+      expect(visibleDevices(devices, .all).keys, ['a', 'b', 'c', 'd', 'e']);
+    });
+
+    test('combines with the filter and the search', () {
+      expect(visibleDevices(devices, .lights, unreachableOnly: true).keys, ['a']);
+      expect(visibleDevices(devices, .all, search: 'sensor', unreachableOnly: true).keys, ['b']);
+      expect(visibleDevices(devices, .all, search: 'desk', unreachableOnly: true), isEmpty);
+    });
+  });
+
   group('countsFor', () {
     test('counts zero for every filter without devices', () {
       expect(countsFor([]), {for (final filter in DeviceFilter.values) filter: 0});
@@ -155,6 +189,23 @@ void main() {
         DeviceFilter.switches: 0,
         DeviceFilter.unknown: 0,
       });
+    });
+  });
+
+  group('matchCountsFor when unreachable only', () {
+    test('counts only the disconnected devices, per filter', () {
+      final devices = {
+        'a': deviceOf('a', .light, connectivity: 'disconnected'),
+        'b': deviceOf('b', .light, connectivity: 'connected'),
+        'c': deviceOf('c', .motionSensor, connectivity: 'disconnected'),
+      };
+
+      final counts = matchCountsFor(devices, '', unreachableOnly: true);
+
+      expect(counts[DeviceFilter.all], 2);
+      expect(counts[DeviceFilter.lights], 1);
+      expect(counts[DeviceFilter.sensors], 1);
+      expect(counts[DeviceFilter.remotes], 0);
     });
   });
 
@@ -235,6 +286,51 @@ void main() {
         ..search('');
 
       expect(await states, ['lights "de"', 'lights ""']);
+    });
+
+    test('toggles the unreachable filter, keeping the filter and the search', () async {
+      final cubit = DeviceFilterCubit(const DeviceFilterState(type: .lights, search: 'desk'));
+      addTearDown(cubit.close);
+
+      final states = cubit.stream.take(2).toList();
+      cubit
+        ..toggleUnreachable()
+        ..toggleUnreachable();
+
+      final emitted = await states;
+      expect(emitted.map((state) => state.unreachableOnly), [true, false]);
+      expect(emitted.map(summary), ['lights "desk"', 'lights "desk"']);
+    });
+
+    test('keeps the unreachable filter when selecting a filter or searching', () {
+      final cubit = DeviceFilterCubit(const DeviceFilterState(unreachableOnly: true));
+      addTearDown(cubit.close);
+
+      cubit
+        ..select(.lights)
+        ..search('de');
+
+      expect(cubit.state.unreachableOnly, isTrue);
+    });
+
+    test('clears the unreachable filter', () {
+      final cubit = DeviceFilterCubit(const DeviceFilterState(unreachableOnly: true));
+      addTearDown(cubit.close);
+
+      cubit.clearUnreachable();
+
+      expect(cubit.state.unreachableOnly, isFalse);
+    });
+
+    test('does not emit when clearing an unreachable filter that is off', () async {
+      final cubit = DeviceFilterCubit(const DeviceFilterState());
+      addTearDown(cubit.close);
+
+      final states = cubit.stream.toList();
+      cubit.clearUnreachable();
+      await cubit.close();
+
+      expect(await states, isEmpty);
     });
   });
 }

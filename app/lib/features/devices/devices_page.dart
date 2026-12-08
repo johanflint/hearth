@@ -20,36 +20,42 @@ class DevicesPage extends StatelessWidget {
   Widget build(BuildContext context) {
     return BlocProvider(
       create: (_) => DeviceFilterCubit(const DeviceFilterState()),
-      child: BlocSelector<DevicesBloc, DevicesState, bool>(
-        selector: (state) => state.devices.isNotEmpty,
-        builder: (context, hasDevices) {
-          return Scaffold(
-            body: SafeArea(
-              child: SingleChildScrollView(
-                padding: Spacing.page,
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: Layout.contentMaxWidth),
-                    child: Column(
-                      crossAxisAlignment: .stretch,
-                      spacing: Spacing.xl,
-                      children: [
-                        const _Header(),
-                        if (hasDevices)
-                          const Column(
-                            crossAxisAlignment: .stretch,
-                            spacing: Spacing.sm, // + 8px chip tap padding = 16px visible
-                            children: [_Search(), _Filters()],
-                          ),
-                        const _DeviceSections(),
-                      ],
+      child: BlocListener<DevicesBloc, DevicesState>(
+        // The filter has nothing left to show once the last unreachable device returns
+        listenWhen: (previous, current) =>
+            previous.disconnectedCount > 0 && current.disconnectedCount == 0,
+        listener: (context, _) => context.read<DeviceFilterCubit>().clearUnreachable(),
+        child: BlocSelector<DevicesBloc, DevicesState, bool>(
+          selector: (state) => state.devices.isNotEmpty,
+          builder: (context, hasDevices) {
+            return Scaffold(
+              body: SafeArea(
+                child: SingleChildScrollView(
+                  padding: Spacing.page,
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: Layout.contentMaxWidth),
+                      child: Column(
+                        crossAxisAlignment: .stretch,
+                        spacing: Spacing.xl,
+                        children: [
+                          const _Header(),
+                          if (hasDevices)
+                            const Column(
+                              crossAxisAlignment: .stretch,
+                              spacing: Spacing.sm, // + 8px chip tap padding = 16px visible
+                              children: [_Search(), _Filters()],
+                            ),
+                          const _DeviceSections(),
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-          );
-        },
+            );
+          },
+        ),
       ),
     );
   }
@@ -75,20 +81,23 @@ class _Header extends StatelessWidget {
             final scheme = theme.colorScheme;
 
             final devices = deviceCount == 1 ? '1 device' : '$deviceCount devices';
-            final spans = switch (status) {
-              .live => [
-                TextSpan(text: devices),
-                if (disconnectedCount > 0) ...[
-                  const TextSpan(text: ' · '),
-                  TextSpan(
-                    text: '$disconnectedCount unreachable',
-                    style: TextStyle(color: scheme.error),
-                  ),
-                ],
+            // Also while reconnecting, as the filter stays applied to the devices that are shown
+            final unreachable = [
+              if (disconnectedCount > 0) ...[
+                const TextSpan(text: ' '),
+                WidgetSpan(
+                  alignment: .baseline,
+                  baseline: .alphabetic,
+                  child: _UnreachableToggle(count: disconnectedCount),
+                ),
               ],
+            ];
+            final spans = switch (status) {
+              .live => [TextSpan(text: devices), ...unreachable],
               .reconnecting when deviceCount > 0 => [
                 TextSpan(text: devices),
-                const TextSpan(text: ' · '),
+                ...unreachable,
+                TextSpan(text: disconnectedCount > 0 ? ' ' : ' · '),
                 TextSpan(
                   text: 'reconnecting…',
                   style: TextStyle(color: colors.warning),
@@ -104,6 +113,57 @@ class _Header extends StatelessWidget {
           },
         ),
       ],
+    );
+  }
+}
+
+class _UnreachableToggle extends StatelessWidget {
+  const _UnreachableToggle({required this.count});
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final active = context.select((DeviceFilterCubit c) => c.state.unreachableOnly);
+    final theme = Theme.of(context);
+    final color = theme.colorScheme.error;
+    final shape = BorderRadius.circular(Radii.control);
+
+    return Semantics(
+      button: true,
+      selected: active,
+      label: '$count unreachable',
+      hint: active ? 'Show all devices' : 'Show only unreachable devices',
+      excludeSemantics: true,
+      child: Material(
+        color: color.withValues(alpha: active ? 0.18 : 0.1),
+        borderRadius: shape,
+        child: InkWell(
+          borderRadius: shape,
+          onTap: context.read<DeviceFilterCubit>().toggleUnreachable,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Spacing.md),
+            child: Row(
+              mainAxisSize: .min,
+              spacing: 2,
+              children: [
+                Text(
+                  '$count unreachable',
+                  style: theme.textTheme.bodyLarge?.copyWith(
+                    color: color,
+                    fontWeight: active ? .w600 : null,
+                  ),
+                ),
+                // The icon is shorter than the cap height, so centring leaves it 1px too high
+                Transform.translate(
+                  offset: const Offset(0, 1),
+                  child: Icon(active ? Icons.close : Icons.chevron_right, size: 16, color: color),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -164,8 +224,10 @@ class _Filters extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final devices = context.select((DevicesBloc bloc) => bloc.state.devices);
-    final DeviceFilterState(:type, :search) = context.watch<DeviceFilterCubit>().state;
-    final counts = matchCountsFor(devices, search);
+    final DeviceFilterState(:type, :search, :unreachableOnly) = context
+        .watch<DeviceFilterCubit>()
+        .state;
+    final counts = matchCountsFor(devices, search, unreachableOnly: unreachableOnly);
     final selected = effectiveFilter(type, counts);
 
     return DeviceFilterBar(
@@ -182,7 +244,9 @@ class _DeviceSections extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final DeviceFilterState(:type, :search) = context.watch<DeviceFilterCubit>().state;
+    final DeviceFilterState(:type, :search, :unreachableOnly) = context
+        .watch<DeviceFilterCubit>()
+        .state;
 
     return BlocSelector<
       DevicesBloc,
@@ -196,12 +260,13 @@ class _DeviceSections extends StatelessWidget {
           return status == .live ? const _NoDevices() : const _Connecting();
         }
 
-        final counts = matchCountsFor(devices, search);
+        final counts = matchCountsFor(devices, search, unreachableOnly: unreachableOnly);
         final sections = sectionsFor(
           devices,
           groups,
           effectiveFilter(type, counts),
           search: search,
+          unreachableOnly: unreachableOnly,
         );
         if (sections.isEmpty) {
           return _NoMatches(search: search.trim());
