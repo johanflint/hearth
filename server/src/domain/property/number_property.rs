@@ -1,6 +1,7 @@
 use crate::domain::Number;
 use crate::domain::property::property::ValueKind;
 use crate::domain::property::{Property, PropertyError, PropertyType};
+use chrono::{DateTime, Utc};
 use std::any::Any;
 use std::fmt;
 use std::fmt::{Debug, Formatter};
@@ -10,6 +11,7 @@ pub struct NumberProperty {
     name: String,
     property_type: PropertyType,
     readonly: bool,
+    changed_at: Option<DateTime<Utc>>,
     external_id: Option<String>,
     unit: Unit,
     value: Option<Number>,
@@ -122,6 +124,14 @@ impl Property for NumberProperty {
         self.readonly
     }
 
+    fn changed_at(&self) -> Option<DateTime<Utc>> {
+        self.changed_at
+    }
+
+    fn set_changed_at(&mut self, at: DateTime<Utc>) {
+        self.changed_at = Some(at);
+    }
+
     fn external_id(&self) -> Option<&str> {
         self.external_id.as_deref()
     }
@@ -210,6 +220,7 @@ impl NumberPropertyBuilder {
             name: self.name,
             property_type: self.property_type,
             readonly: self.readonly,
+            changed_at: None,
             external_id: self.external_id,
             unit: self.unit,
             value: self.value,

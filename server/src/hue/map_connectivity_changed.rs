@@ -15,8 +15,8 @@ pub fn map_connectivity_changed(property: ZigbeeConnectivityChanged, at: DateTim
         property_id: PropertyLocator::Name("connectivity".to_string()),
         value: Some(connectivity.to_string()),
         initiated_by: InitiatedBy::External,
-        // A disconnect is reported by the bridge, not by the device
-        seen_at: connectivity.proves_contact().then_some(at),
+        at,
+        device_reached: connectivity.proves_contact(),
     }]
 }
 
@@ -50,7 +50,8 @@ mod tests {
                 property_id: PropertyLocator::Name("connectivity".to_string()),
                 value: Some("issues".to_string()),
                 initiated_by: InitiatedBy::External,
-                seen_at: Some(at()),
+                at: at(),
+                device_reached: true,
             }]
         );
     }
@@ -72,13 +73,14 @@ mod tests {
                 property_id: PropertyLocator::Name("connectivity".to_string()),
                 value: Some("unknown".to_string()),
                 initiated_by: InitiatedBy::External,
-                seen_at: None,
+                at: at(),
+                device_reached: false,
             }]
         );
     }
 
     #[test]
-    fn map_connectivity_changed_does_not_mark_a_disconnected_device_as_seen() {
+    fn map_connectivity_changed_does_not_report_a_disconnected_device_as_reached() {
         let property = ZigbeeConnectivityChanged {
             id: "5568ab93-2bef-4739-a667-8beb87898f78".to_string(),
             owner: owner(),
@@ -94,7 +96,8 @@ mod tests {
                 property_id: PropertyLocator::Name("connectivity".to_string()),
                 value: Some("disconnected".to_string()),
                 initiated_by: InitiatedBy::External,
-                seen_at: None,
+                at: at(),
+                device_reached: false,
             }]
         );
     }

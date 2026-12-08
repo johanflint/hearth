@@ -14,14 +14,16 @@ pub fn map_contact_sensors_changed(property: ContactChanged, at: DateTime<Utc>) 
             property_id: PropertyLocator::Name("contact".to_string()),
             value: Some(ContactState::from(&report.state).to_string()),
             initiated_by: InitiatedBy::External,
-            seen_at: Some(at),
+            at,
+            device_reached: true,
         },
         Event::DateTimePropertyChanged {
             device_id: property.owner.rid.to_string(),
             property_id: PropertyLocator::Name("contactLastChanged".to_string()),
             value: Some(report.changed),
             initiated_by: InitiatedBy::External,
-            seen_at: Some(at),
+            at,
+            device_reached: true,
         },
     ]
 }
@@ -73,14 +75,16 @@ mod tests {
                     property_id: PropertyLocator::Name("contact".to_string()),
                     value: Some(expected.to_string()),
                     initiated_by: InitiatedBy::External,
-                    seen_at: Some(at()),
+                    at: at(),
+                    device_reached: true,
                 },
                 Event::DateTimePropertyChanged {
                     device_id: owner().rid,
                     property_id: PropertyLocator::Name("contactLastChanged".to_string()),
                     value: Some(changed),
                     initiated_by: InitiatedBy::External,
-                    seen_at: Some(at()),
+                    at: at(),
+                    device_reached: true,
                 },
             ]
         );

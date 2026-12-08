@@ -15,14 +15,16 @@ pub fn map_light_level_changed(property: LightLevelChanged, at: DateTime<Utc>) -
             property_id: PropertyLocator::Name("illuminance".to_string()),
             value: Some(Number::Float(light_level_to_lux(report.light_level))),
             initiated_by: InitiatedBy::External,
-            seen_at: Some(at),
+            at,
+            device_reached: true,
         },
         Event::DateTimePropertyChanged {
             device_id: property.owner.rid.to_string(),
             property_id: PropertyLocator::Name("illuminanceLastChanged".to_string()),
             value: Some(report.changed),
             initiated_by: InitiatedBy::External,
-            seen_at: Some(at),
+            at,
+            device_reached: true,
         },
     ]
 }
@@ -73,7 +75,8 @@ mod tests {
             property_id,
             value: Some(Number::Float(lux)),
             initiated_by,
-            seen_at,
+            at: reported_at,
+            device_reached,
         } = &events[0]
         else {
             panic!("expected a NumberPropertyChanged event with a float value");
@@ -82,7 +85,8 @@ mod tests {
         assert_eq!(property_id, &PropertyLocator::Name("illuminance".to_string()));
         assert!((lux - 10.0).abs() < 1e-9);
         assert_eq!(initiated_by, &InitiatedBy::External);
-        assert_eq!(seen_at, &Some(at()));
+        assert_eq!(reported_at, &at());
+        assert!(device_reached);
         assert_eq!(
             events[1],
             Event::DateTimePropertyChanged {
@@ -90,7 +94,8 @@ mod tests {
                 property_id: PropertyLocator::Name("illuminanceLastChanged".to_string()),
                 value: Some(changed),
                 initiated_by: InitiatedBy::External,
-                seen_at: Some(at()),
+                at: at(),
+                device_reached: true,
             }
         );
     }

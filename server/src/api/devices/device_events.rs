@@ -196,7 +196,7 @@ mod tests {
                 json!({
                     "deviceId": "lamp",
                     "propertyId": "on",
-                    "property": { "name": "on", "propertyType": "on", "readonly": false, "kind": "boolean", "value": true },
+                    "property": { "name": "on", "propertyType": "on", "readonly": false, "changedAt": null, "kind": "boolean", "value": true },
                     "lastSeen": null
                 })
             )

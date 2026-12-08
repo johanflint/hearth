@@ -14,6 +14,7 @@ pub(super) struct PropertyView {
     pub(super) name: String,
     property_type: PropertyTypeView,
     readonly: bool,
+    changed_at: Option<DateTime<Utc>>,
     #[serde(flatten)]
     value: PropertyValueView,
 }
@@ -66,6 +67,7 @@ impl From<&dyn Property> for PropertyView {
             name: p.name().to_string(),
             property_type: (&p.property_type()).into(),
             readonly: p.readonly(),
+            changed_at: p.changed_at(),
             value,
         }
     }

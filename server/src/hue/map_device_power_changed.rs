@@ -15,14 +15,16 @@ pub fn map_device_power_changed(property: DevicePowerChanged, at: DateTime<Utc>)
             property_id: PropertyLocator::Name("batteryLevel".to_string()),
             value: power_state.battery_level.map(|level| Number::PositiveInt(u64::from(level))),
             initiated_by: InitiatedBy::External,
-            seen_at: Some(at),
+            at,
+            device_reached: true,
         },
         Event::EnumPropertyChanged {
             device_id: property.owner.rid.to_string(),
             property_id: PropertyLocator::Name("batteryState".to_string()),
             value: battery_state,
             initiated_by: InitiatedBy::External,
-            seen_at: Some(at),
+            at,
+            device_reached: true,
         },
     ]
 }
@@ -58,14 +60,16 @@ mod tests {
                     property_id: PropertyLocator::Name("batteryLevel".to_string()),
                     value: Some(Number::PositiveInt(56)),
                     initiated_by: InitiatedBy::External,
-                    seen_at: Some(at()),
+                    at: at(),
+                    device_reached: true,
                 },
                 Event::EnumPropertyChanged {
                     device_id: owner().rid,
                     property_id: PropertyLocator::Name("batteryState".to_string()),
                     value: Some("normal".to_string()),
                     initiated_by: InitiatedBy::External,
-                    seen_at: Some(at()),
+                    at: at(),
+                    device_reached: true,
                 }
             ]
         );
@@ -89,14 +93,16 @@ mod tests {
                     property_id: PropertyLocator::Name("batteryLevel".to_string()),
                     value: None,
                     initiated_by: InitiatedBy::External,
-                    seen_at: Some(at()),
+                    at: at(),
+                    device_reached: true,
                 },
                 Event::EnumPropertyChanged {
                     device_id: owner().rid,
                     property_id: PropertyLocator::Name("batteryState".to_string()),
                     value: None,
                     initiated_by: InitiatedBy::External,
-                    seen_at: Some(at()),
+                    at: at(),
+                    device_reached: true,
                 }
             ]
         );

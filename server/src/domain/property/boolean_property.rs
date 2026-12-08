@@ -1,5 +1,6 @@
 use crate::domain::property::property::ValueKind;
 use crate::domain::property::{Property, PropertyError, PropertyType};
+use chrono::{DateTime, Utc};
 use std::any::Any;
 
 #[derive(Clone, PartialEq, Debug)]
@@ -7,6 +8,7 @@ pub struct BooleanProperty {
     name: String,
     property_type: PropertyType,
     readonly: bool,
+    changed_at: Option<DateTime<Utc>>,
     external_id: Option<String>,
     value: bool,
 }
@@ -19,7 +21,7 @@ impl BooleanProperty {
         external_id: Option<String>,
         value: bool,
     ) -> Self {
-        BooleanProperty { name, property_type, readonly, external_id, value }
+        BooleanProperty { name, property_type, readonly, changed_at: None, external_id, value }
     }
 
     pub fn value(&self) -> bool {
@@ -49,6 +51,14 @@ impl Property for BooleanProperty {
 
     fn readonly(&self) -> bool {
         self.readonly
+    }
+
+    fn changed_at(&self) -> Option<DateTime<Utc>> {
+        self.changed_at
+    }
+
+    fn set_changed_at(&mut self, at: DateTime<Utc>) {
+        self.changed_at = Some(at);
     }
 
     fn external_id(&self) -> Option<&str> {
@@ -87,6 +97,7 @@ mod tests {
             name: "on".to_string(),
             property_type: PropertyType::On,
             readonly: false,
+            changed_at: None,
             external_id: None,
             value: false,
         };
@@ -104,6 +115,7 @@ mod tests {
             name: "on".to_string(),
             property_type: PropertyType::On,
             readonly: true,
+            changed_at: None,
             external_id: None,
             value: false,
         };

@@ -8,6 +8,7 @@ pub struct DateTimeProperty {
     name: String,
     property_type: PropertyType,
     readonly: bool,
+    changed_at: Option<DateTime<Utc>>,
     external_id: Option<String>,
     value: Option<DateTime<Utc>>,
 }
@@ -20,7 +21,7 @@ impl DateTimeProperty {
         external_id: Option<String>,
         value: Option<DateTime<Utc>>,
     ) -> Self {
-        DateTimeProperty { name, property_type, readonly, external_id, value }
+        DateTimeProperty { name, property_type, readonly, changed_at: None, external_id, value }
     }
 
     pub fn value(&self) -> Option<DateTime<Utc>> {
@@ -50,6 +51,14 @@ impl Property for DateTimeProperty {
 
     fn readonly(&self) -> bool {
         self.readonly
+    }
+
+    fn changed_at(&self) -> Option<DateTime<Utc>> {
+        self.changed_at
+    }
+
+    fn set_changed_at(&mut self, at: DateTime<Utc>) {
+        self.changed_at = Some(at);
     }
 
     fn external_id(&self) -> Option<&str> {

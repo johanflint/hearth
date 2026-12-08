@@ -13,7 +13,8 @@ pub fn map_light_changed_property(property: LightChanged, initiated_by: Initiate
             property_id: PropertyLocator::Name("on".to_string()),
             value: on.on,
             initiated_by,
-            seen_at: Some(at),
+            at,
+            device_reached: true,
         });
     }
 
@@ -23,7 +24,8 @@ pub fn map_light_changed_property(property: LightChanged, initiated_by: Initiate
             property_id: PropertyLocator::Name("brightness".to_string()),
             value: Some(Number::Float(dimming.brightness)),
             initiated_by,
-            seen_at: Some(at),
+            at,
+            device_reached: true,
         });
     }
 
@@ -40,7 +42,8 @@ pub fn map_light_changed_property(property: LightChanged, initiated_by: Initiate
                 property_id: PropertyLocator::Name("colorTemperature".to_string()),
                 value: Some(Number::PositiveInt(clamped.mirek_to_kelvin())),
                 initiated_by,
-                seen_at: Some(at),
+                at,
+                device_reached: true,
             });
         }
     }
@@ -52,7 +55,8 @@ pub fn map_light_changed_property(property: LightChanged, initiated_by: Initiate
             xy: CartesianCoordinate::new(color.xy.x, color.xy.y),
             gamut: color.gamut.map(|mut g| g.take_gamut()),
             initiated_by,
-            seen_at: Some(at),
+            at,
+            device_reached: true,
         });
     }
 
@@ -108,7 +112,8 @@ mod tests {
                 property_id: PropertyLocator::Name("on".to_string()),
                 value: true,
                 initiated_by: InitiatedBy::Hearth,
-                seen_at: Some(at()),
+                at: at(),
+                device_reached: true,
             }
         );
     }
@@ -133,7 +138,8 @@ mod tests {
                 property_id: PropertyLocator::Name("brightness".to_string()),
                 value: Some(Float(20.8)),
                 initiated_by: InitiatedBy::Hearth,
-                seen_at: Some(at()),
+                at: at(),
+                device_reached: true,
             }
         );
     }
@@ -158,7 +164,8 @@ mod tests {
                 property_id: PropertyLocator::Name("colorTemperature".to_string()),
                 value: Some(PositiveInt(6535)),
                 initiated_by: InitiatedBy::Hearth,
-                seen_at: Some(at()),
+                at: at(),
+                device_reached: true,
             }
         );
     }
@@ -200,7 +207,8 @@ mod tests {
                 property_id: PropertyLocator::Name("colorTemperature".to_string()),
                 value: Some(PositiveInt(expected_kelvin)),
                 initiated_by: InitiatedBy::Hearth,
-                seen_at: Some(at()),
+                at: at(),
+                device_reached: true,
             }
         );
     }
@@ -237,7 +245,8 @@ mod tests {
                     CartesianCoordinate::new(0.5, 0.6)
                 )),
                 initiated_by: InitiatedBy::External,
-                seen_at: Some(at()),
+                at: at(),
+                device_reached: true,
             }
         );
     }

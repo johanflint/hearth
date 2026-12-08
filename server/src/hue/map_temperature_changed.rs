@@ -14,14 +14,16 @@ pub fn map_temperature_changed(property: TemperatureChanged, at: DateTime<Utc>) 
             property_id: PropertyLocator::Name("temperature".to_string()),
             value: Some(Number::Float(report.temperature)),
             initiated_by: InitiatedBy::External,
-            seen_at: Some(at),
+            at,
+            device_reached: true,
         },
         Event::DateTimePropertyChanged {
             device_id: property.owner.rid.to_string(),
             property_id: PropertyLocator::Name("temperatureLastChanged".to_string()),
             value: Some(report.changed),
             initiated_by: InitiatedBy::External,
-            seen_at: Some(at),
+            at,
+            device_reached: true,
         },
     ]
 }
@@ -79,14 +81,16 @@ mod tests {
                     property_id: PropertyLocator::Name("temperature".to_string()),
                     value: Some(Number::Float(21.5)),
                     initiated_by: InitiatedBy::External,
-                    seen_at: Some(at()),
+                    at: at(),
+                    device_reached: true,
                 },
                 Event::DateTimePropertyChanged {
                     device_id: owner().rid,
                     property_id: PropertyLocator::Name("temperatureLastChanged".to_string()),
                     value: Some(changed),
                     initiated_by: InitiatedBy::External,
-                    seen_at: Some(at()),
+                    at: at(),
+                    device_reached: true,
                 },
             ]
         );

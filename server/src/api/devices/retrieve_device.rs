@@ -109,7 +109,7 @@ mod tests {
 
         assert_eq!(
             body_json(response).await["properties"],
-            json!([{ "name": "on", "propertyType": "on", "readonly": false, "kind": "boolean", "value": true }])
+            json!([{ "name": "on", "propertyType": "on", "readonly": false, "changedAt": null, "kind": "boolean", "value": true }])
         );
     }
 

@@ -17,14 +17,16 @@ pub fn map_tamper_changed(property: TamperChanged, at: DateTime<Utc>) -> Vec<Eve
             property_id: PropertyLocator::Name("tampered".to_string()),
             value: tampered,
             initiated_by: InitiatedBy::External,
-            seen_at: Some(at),
+            at,
+            device_reached: true,
         },
         Event::DateTimePropertyChanged {
             device_id: property.owner.rid.to_string(),
             property_id: PropertyLocator::Name("tamperedLastChanged".to_string()),
             value: changed,
             initiated_by: InitiatedBy::External,
-            seen_at: Some(at),
+            at,
+            device_reached: true,
         },
     ]
 }
@@ -77,14 +79,16 @@ mod tests {
                     property_id: PropertyLocator::Name("tampered".to_string()),
                     value: expected,
                     initiated_by: InitiatedBy::External,
-                    seen_at: Some(at()),
+                    at: at(),
+                    device_reached: true,
                 },
                 Event::DateTimePropertyChanged {
                     device_id: owner().rid,
                     property_id: PropertyLocator::Name("tamperedLastChanged".to_string()),
                     value: Some(Utc.with_ymd_and_hms(2026, 9, 23, 15, 41, 8).unwrap()),
                     initiated_by: InitiatedBy::External,
-                    seen_at: Some(at()),
+                    at: at(),
+                    device_reached: true,
                 },
             ]
         );

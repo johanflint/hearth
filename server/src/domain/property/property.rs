@@ -1,3 +1,4 @@
+use chrono::{DateTime, Utc};
 use std::any::Any;
 use std::fmt;
 use std::fmt::{Debug, Formatter};
@@ -10,6 +11,10 @@ pub trait Property: Debug + Send + Sync {
     fn value_kind(&self) -> ValueKind;
     /// Determines if the property may be set from a flow
     fn readonly(&self) -> bool;
+    /// When the property was last changed
+    fn changed_at(&self) -> Option<DateTime<Utc>>;
+    /// Records when the value changed
+    fn set_changed_at(&mut self, at: DateTime<Utc>);
     fn external_id(&self) -> Option<&str>;
 
     /// Returns a string representation of the value of the property

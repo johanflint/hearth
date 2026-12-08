@@ -11,7 +11,8 @@ pub fn map_motion_sensors_changed(property: MotionChanged, at: DateTime<Utc>) ->
             property_id: PropertyLocator::Name("enabled".to_string()),
             value: enabled,
             initiated_by: InitiatedBy::External,
-            seen_at: Some(at),
+            at,
+            device_reached: true,
         });
     }
 
@@ -21,14 +22,16 @@ pub fn map_motion_sensors_changed(property: MotionChanged, at: DateTime<Utc>) ->
             property_id: PropertyLocator::Name("motion".to_string()),
             value: report.motion,
             initiated_by: InitiatedBy::External,
-            seen_at: Some(at),
+            at,
+            device_reached: true,
         });
         events.push(Event::DateTimePropertyChanged {
             device_id: property.owner.rid.to_string(),
             property_id: PropertyLocator::Name("motionLastChanged".to_string()),
             value: Some(report.changed),
             initiated_by: InitiatedBy::External,
-            seen_at: Some(at),
+            at,
+            device_reached: true,
         })
     }
 
@@ -41,7 +44,8 @@ pub fn map_motion_sensors_changed(property: MotionChanged, at: DateTime<Utc>) ->
                 property_id: PropertyLocator::Name("sensitivity".to_string()),
                 value: Some(Number::PositiveInt(sensitivity)),
                 initiated_by: InitiatedBy::External,
-                seen_at: Some(at),
+                at,
+                device_reached: true,
             });
         }
     }
@@ -99,7 +103,8 @@ mod tests {
                 property_id: PropertyLocator::Name("enabled".to_string()),
                 value: true,
                 initiated_by: InitiatedBy::External,
-                seen_at: Some(at()),
+                at: at(),
+                device_reached: true,
             }
         );
     }
@@ -121,7 +126,8 @@ mod tests {
                 property_id: PropertyLocator::Name("motion".to_string()),
                 value: true,
                 initiated_by: InitiatedBy::External,
-                seen_at: Some(at()),
+                at: at(),
+                device_reached: true,
             }
         );
         assert_eq!(
@@ -131,7 +137,8 @@ mod tests {
                 property_id: PropertyLocator::Name("motionLastChanged".to_string()),
                 value: Some(changed),
                 initiated_by: InitiatedBy::External,
-                seen_at: Some(at()),
+                at: at(),
+                device_reached: true,
             }
         );
     }
@@ -152,7 +159,8 @@ mod tests {
                 property_id: PropertyLocator::Name("sensitivity".to_string()),
                 value: Some(PositiveInt(3)),
                 initiated_by: InitiatedBy::External,
-                seen_at: Some(at()),
+                at: at(),
+                device_reached: true,
             }
         );
     }
