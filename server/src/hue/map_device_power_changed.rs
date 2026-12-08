@@ -1,8 +1,9 @@
 use crate::domain::property::PropertyLocator;
 use crate::domain::{BatteryState, Event, InitiatedBy, Number};
 use crate::hue::domain::DevicePowerChanged;
+use chrono::{DateTime, Utc};
 
-pub fn map_device_power_changed(property: DevicePowerChanged) -> Vec<Event> {
+pub fn map_device_power_changed(property: DevicePowerChanged, at: DateTime<Utc>) -> Vec<Event> {
     let Some(power_state) = property.power_state else {
         return Vec::new();
     };
@@ -14,12 +15,14 @@ pub fn map_device_power_changed(property: DevicePowerChanged) -> Vec<Event> {
             property_id: PropertyLocator::Name("batteryLevel".to_string()),
             value: power_state.battery_level.map(|level| Number::PositiveInt(u64::from(level))),
             initiated_by: InitiatedBy::External,
+            seen_at: Some(at),
         },
         Event::EnumPropertyChanged {
             device_id: property.owner.rid.to_string(),
             property_id: PropertyLocator::Name("batteryState".to_string()),
             value: battery_state,
             initiated_by: InitiatedBy::External,
+            seen_at: Some(at),
         },
     ]
 }
@@ -28,6 +31,10 @@ pub fn map_device_power_changed(property: DevicePowerChanged) -> Vec<Event> {
 mod tests {
     use super::*;
     use crate::hue::domain::{HueOwner, PowerState};
+
+    fn at() -> DateTime<Utc> {
+        "2026-12-07T21:00:00Z".parse().unwrap()
+    }
 
     fn owner() -> HueOwner {
         HueOwner { rid: "3a3225cb-dcda-46fb-8f21-00a8c76024bc".to_string(), rtype: "device".to_string() }
@@ -41,7 +48,7 @@ mod tests {
             power_state: Some(PowerState { battery_level: Some(56), battery_state: Some("normal".to_string()) }),
         };
 
-        let events = map_device_power_changed(property);
+        let events = map_device_power_changed(property, at());
 
         assert_eq!(
             events,
@@ -51,12 +58,14 @@ mod tests {
                     property_id: PropertyLocator::Name("batteryLevel".to_string()),
                     value: Some(Number::PositiveInt(56)),
                     initiated_by: InitiatedBy::External,
+                    seen_at: Some(at()),
                 },
                 Event::EnumPropertyChanged {
                     device_id: owner().rid,
                     property_id: PropertyLocator::Name("batteryState".to_string()),
                     value: Some("normal".to_string()),
                     initiated_by: InitiatedBy::External,
+                    seen_at: Some(at()),
                 }
             ]
         );
@@ -70,7 +79,7 @@ mod tests {
             power_state: Some(PowerState { battery_level: None, battery_state: None }),
         };
 
-        let events = map_device_power_changed(property);
+        let events = map_device_power_changed(property, at());
 
         assert_eq!(
             events,
@@ -80,12 +89,14 @@ mod tests {
                     property_id: PropertyLocator::Name("batteryLevel".to_string()),
                     value: None,
                     initiated_by: InitiatedBy::External,
+                    seen_at: Some(at()),
                 },
                 Event::EnumPropertyChanged {
                     device_id: owner().rid,
                     property_id: PropertyLocator::Name("batteryState".to_string()),
                     value: None,
                     initiated_by: InitiatedBy::External,
+                    seen_at: Some(at()),
                 }
             ]
         );
@@ -99,6 +110,6 @@ mod tests {
             power_state: None,
         };
 
-        assert_eq!(map_device_power_changed(property), vec![]);
+        assert_eq!(map_device_power_changed(property, at()), vec![]);
     }
 }

@@ -46,6 +46,7 @@ impl DeviceBuilder {
             name: "Test Device".to_string(),
             claimable: true,
             properties: self.properties,
+            last_seen: None,
             external_id: None,
             address: None,
             controller_id: None,

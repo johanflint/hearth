@@ -1,8 +1,9 @@
 use crate::domain::property::PropertyLocator;
 use crate::domain::{Event, InitiatedBy, Number};
 use crate::hue::domain::{MotionChanged, SensitivityChanged, SensitivityStatus};
+use chrono::{DateTime, Utc};
 
-pub fn map_motion_sensors_changed(property: MotionChanged) -> Vec<Event> {
+pub fn map_motion_sensors_changed(property: MotionChanged, at: DateTime<Utc>) -> Vec<Event> {
     let mut events = Vec::<Event>::with_capacity(3);
     if let Some(enabled) = property.enabled {
         events.push(Event::BooleanPropertyChanged {
@@ -10,6 +11,7 @@ pub fn map_motion_sensors_changed(property: MotionChanged) -> Vec<Event> {
             property_id: PropertyLocator::Name("enabled".to_string()),
             value: enabled,
             initiated_by: InitiatedBy::External,
+            seen_at: Some(at),
         });
     }
 
@@ -19,12 +21,14 @@ pub fn map_motion_sensors_changed(property: MotionChanged) -> Vec<Event> {
             property_id: PropertyLocator::Name("motion".to_string()),
             value: report.motion,
             initiated_by: InitiatedBy::External,
+            seen_at: Some(at),
         });
         events.push(Event::DateTimePropertyChanged {
             device_id: property.owner.rid.to_string(),
             property_id: PropertyLocator::Name("motionLastChanged".to_string()),
             value: Some(report.changed),
             initiated_by: InitiatedBy::External,
+            seen_at: Some(at),
         })
     }
 
@@ -37,6 +41,7 @@ pub fn map_motion_sensors_changed(property: MotionChanged) -> Vec<Event> {
                 property_id: PropertyLocator::Name("sensitivity".to_string()),
                 value: Some(Number::PositiveInt(sensitivity)),
                 initiated_by: InitiatedBy::External,
+                seen_at: Some(at),
             });
         }
     }
@@ -54,7 +59,11 @@ mod tests {
         HueOwner, Motion, MotionChanged, MotionReport, MotionType, SensitivityChanged, SensitivityStatus,
     };
     use crate::hue::map_motion_sensors_changed::map_motion_sensors_changed;
-    use chrono::{TimeZone, Utc};
+    use chrono::{DateTime, TimeZone, Utc};
+
+    fn at() -> DateTime<Utc> {
+        "2026-12-07T21:00:00Z".parse().unwrap()
+    }
 
     fn owner() -> HueOwner {
         HueOwner { rid: "84a3be14-5d90-4165-ac64-818b7981bb32".to_string(), rtype: "device".to_string() }
@@ -73,7 +82,7 @@ mod tests {
 
     #[test]
     fn maps_no_changes() {
-        let result = map_motion_sensors_changed(motion_changed());
+        let result = map_motion_sensors_changed(motion_changed(), at());
         assert_eq!(result.len(), 0);
     }
 
@@ -81,7 +90,7 @@ mod tests {
     fn maps_enabled_property() {
         let motion_changed = MotionChanged { enabled: Some(true), ..motion_changed() };
 
-        let result = map_motion_sensors_changed(motion_changed);
+        let result = map_motion_sensors_changed(motion_changed, at());
         assert_eq!(result.len(), 1);
         assert_eq!(
             result[0],
@@ -90,6 +99,7 @@ mod tests {
                 property_id: PropertyLocator::Name("enabled".to_string()),
                 value: true,
                 initiated_by: InitiatedBy::External,
+                seen_at: Some(at()),
             }
         );
     }
@@ -102,7 +112,7 @@ mod tests {
             ..motion_changed()
         };
 
-        let result = map_motion_sensors_changed(motion_changed);
+        let result = map_motion_sensors_changed(motion_changed, at());
         assert_eq!(result.len(), 2);
         assert_eq!(
             result[0],
@@ -111,6 +121,7 @@ mod tests {
                 property_id: PropertyLocator::Name("motion".to_string()),
                 value: true,
                 initiated_by: InitiatedBy::External,
+                seen_at: Some(at()),
             }
         );
         assert_eq!(
@@ -120,6 +131,7 @@ mod tests {
                 property_id: PropertyLocator::Name("motionLastChanged".to_string()),
                 value: Some(changed),
                 initiated_by: InitiatedBy::External,
+                seen_at: Some(at()),
             }
         );
     }
@@ -131,7 +143,7 @@ mod tests {
             ..motion_changed()
         };
 
-        let result = map_motion_sensors_changed(motion_changed);
+        let result = map_motion_sensors_changed(motion_changed, at());
         assert_eq!(result.len(), 1);
         assert_eq!(
             result[0],
@@ -140,6 +152,7 @@ mod tests {
                 property_id: PropertyLocator::Name("sensitivity".to_string()),
                 value: Some(PositiveInt(3)),
                 initiated_by: InitiatedBy::External,
+                seen_at: Some(at()),
             }
         );
     }
@@ -151,7 +164,7 @@ mod tests {
             ..motion_changed()
         };
 
-        let result = map_motion_sensors_changed(motion_changed);
+        let result = map_motion_sensors_changed(motion_changed, at());
         assert_eq!(result.len(), 0);
     }
 
@@ -162,7 +175,7 @@ mod tests {
             ..motion_changed()
         };
 
-        let result = map_motion_sensors_changed(motion_changed);
+        let result = map_motion_sensors_changed(motion_changed, at());
         assert_eq!(result.len(), 0);
     }
 }

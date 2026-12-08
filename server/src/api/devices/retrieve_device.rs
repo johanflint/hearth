@@ -61,6 +61,7 @@ mod tests {
                 "name": "Lamp",
                 "claimable": true,
                 "properties": [],
+                "lastSeen": null,
             })
         );
     }

@@ -1,4 +1,5 @@
 use crate::domain::property::{Property, PropertyLocator, PropertyType};
+use chrono::{DateTime, Utc};
 use std::collections::HashMap;
 
 #[derive(Clone, PartialEq, Debug)]
@@ -11,6 +12,7 @@ pub struct Device {
     pub name: String,
     pub claimable: bool,
     pub properties: HashMap<String, Box<dyn Property>>,
+    pub last_seen: Option<DateTime<Utc>>,
     pub external_id: Option<String>,
     pub address: Option<String>,
     pub controller_id: Option<&'static str>,

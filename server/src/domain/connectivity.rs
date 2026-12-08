@@ -13,6 +13,11 @@ pub enum Connectivity {
 }
 
 impl Connectivity {
+    /// Whether the device was recently reached, issues still mean messages get through.
+    pub const fn proves_contact(&self) -> bool {
+        matches!(self, Connectivity::Connected | Connectivity::Issues)
+    }
+
     pub const fn as_str(&self) -> &'static str {
         match self {
             Connectivity::Connected => "connected",
@@ -43,6 +48,15 @@ mod tests {
     #[case::unknown(Connectivity::Unknown, "unknown")]
     fn display(#[case] connectivity: Connectivity, #[case] expected: &str) {
         assert_eq!(connectivity.to_string(), expected);
+    }
+
+    #[rstest]
+    #[case::connected(Connectivity::Connected, true)]
+    #[case::issues(Connectivity::Issues, true)]
+    #[case::disconnected(Connectivity::Disconnected, false)]
+    #[case::unknown(Connectivity::Unknown, false)]
+    fn proves_contact(#[case] connectivity: Connectivity, #[case] expected: bool) {
+        assert_eq!(connectivity.proves_contact(), expected);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 use crate::api::devices::device_type_view::DeviceTypeView;
 use crate::api::devices::property_view::PropertyView;
 use crate::domain::Device;
+use chrono::{DateTime, Utc};
 use serde::Serialize;
 use std::sync::Arc;
 
@@ -15,6 +16,7 @@ pub(super) struct DeviceView {
     pub name: String,
     pub claimable: bool,
     pub properties: Vec<PropertyView>,
+    pub last_seen: Option<DateTime<Utc>>,
 }
 
 impl From<Arc<Device>> for DeviceView {
@@ -30,6 +32,7 @@ impl From<Arc<Device>> for DeviceView {
             name: device.name.clone(),
             claimable: device.claimable,
             properties,
+            last_seen: device.last_seen,
         }
     }
 }

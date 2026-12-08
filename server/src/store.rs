@@ -148,7 +148,7 @@ impl Store {
                 gauge!(Metric::StoreDeviceCount.name()).set(self.devices.len() as f64);
                 None
             }
-            Event::BooleanPropertyChanged { device_id, property_id, value, initiated_by } => {
+            Event::BooleanPropertyChanged { device_id, property_id, value, initiated_by, seen_at } => {
                 let Some(resolved_property_id) =
                     resolve_property_id::<BooleanProperty>(&self.devices, &device_id, &property_id)
                 else {
@@ -162,6 +162,7 @@ impl Store {
                     &device_id,
                     &resolved_property_id,
                     initiated_by,
+                    seen_at,
                     |property: &mut BooleanProperty| property.set_value(value),
                 );
                 counter!(Metric::StorePropertyChanges.name(), "property_type" => "boolean", "result" => result.metric_label()).increment(1);
@@ -171,7 +172,7 @@ impl Store {
                     initiated_by,
                 })
             }
-            Event::DateTimePropertyChanged { device_id, property_id, value, initiated_by } => {
+            Event::DateTimePropertyChanged { device_id, property_id, value, initiated_by, seen_at } => {
                 let Some(resolved_property_id) =
                     resolve_property_id::<DateTimeProperty>(&self.devices, &device_id, &property_id)
                 else {
@@ -190,6 +191,7 @@ impl Store {
                     &device_id,
                     &resolved_property_id,
                     initiated_by,
+                    seen_at,
                     |property: &mut DateTimeProperty| property.set_value(value),
                 );
                 counter!(Metric::StorePropertyChanges.name(), "property_type" => "date_time", "result" => result.metric_label()).increment(1);
@@ -199,7 +201,7 @@ impl Store {
                     initiated_by,
                 })
             }
-            Event::ColorPropertyChanged { device_id, property_id, xy, gamut, initiated_by } => {
+            Event::ColorPropertyChanged { device_id, property_id, xy, gamut, initiated_by, seen_at } => {
                 let Some(resolved_property_id) =
                     resolve_property_id::<ColorProperty>(&self.devices, &device_id, &property_id)
                 else {
@@ -213,6 +215,7 @@ impl Store {
                     &device_id,
                     &resolved_property_id,
                     initiated_by,
+                    seen_at,
                     |property: &mut ColorProperty| property.set_value(xy, gamut),
                 );
                 counter!(Metric::StorePropertyChanges.name(), "property_type" => "color", "result" => result.metric_label()).increment(1);
@@ -222,7 +225,7 @@ impl Store {
                     initiated_by,
                 })
             }
-            Event::NumberPropertyChanged { device_id, property_id, value, initiated_by } => {
+            Event::NumberPropertyChanged { device_id, property_id, value, initiated_by, seen_at } => {
                 let Some(resolved_property_id) =
                     resolve_property_id::<NumberProperty>(&self.devices, &device_id, &property_id)
                 else {
@@ -236,6 +239,7 @@ impl Store {
                     &device_id.clone(),
                     &resolved_property_id,
                     initiated_by,
+                    seen_at,
                     move |property: &mut NumberProperty| property.set_value(value),
                 );
                 counter!(Metric::StorePropertyChanges.name(), "property_type" => "number", "result" => result.metric_label()).increment(1);
@@ -245,7 +249,7 @@ impl Store {
                     initiated_by,
                 })
             }
-            Event::EnumPropertyChanged { device_id, property_id, value, initiated_by } => {
+            Event::EnumPropertyChanged { device_id, property_id, value, initiated_by, seen_at } => {
                 let Some(resolved_property_id) =
                     resolve_property_id::<EnumProperty>(&self.devices, &device_id, &property_id)
                 else {
@@ -259,6 +263,7 @@ impl Store {
                     &device_id.clone(),
                     &resolved_property_id,
                     initiated_by,
+                    seen_at,
                     move |property: &mut EnumProperty| property.set_value(value),
                 );
                 counter!(Metric::StorePropertyChanges.name(), "property_type" => "enum", "result" => result.metric_label()).increment(1);
@@ -1416,12 +1421,14 @@ mod tests {
         tx.send(Event::DiscoveredDevices(vec![device])).await.unwrap();
         notifier.changed().await.unwrap();
 
+        let seen_at = "2026-12-07T21:00:00Z".parse().unwrap();
         // Flip the property to true
         tx.send(Event::BooleanPropertyChanged {
             device_id: "device".to_string(),
             property_id: PropertyLocator::Name("on".to_string()),
             value: true,
             initiated_by: InitiatedBy::Hearth,
+            seen_at: Some(seen_at),
         })
         .await
         .unwrap();
@@ -1432,6 +1439,7 @@ mod tests {
         let on_property = device.get_property::<BooleanProperty>("on").expect("property should exist");
 
         assert!(on_property.value(), "expected the store snapshot to reflect the property change");
+        assert_eq!(device.last_seen, Some(seen_at));
     }
 
     #[tokio::test]
@@ -1458,6 +1466,7 @@ mod tests {
             property_id: PropertyLocator::Name("on".to_string()),
             value: true,
             initiated_by: InitiatedBy::Hearth,
+            seen_at: None,
         })
         .await
         .unwrap();
@@ -1466,6 +1475,7 @@ mod tests {
             property_id: PropertyLocator::Name("motion".to_string()),
             value: true,
             initiated_by: InitiatedBy::Hearth,
+            seen_at: None,
         })
         .await
         .unwrap();
@@ -1509,6 +1519,7 @@ mod tests {
             property_id: PropertyLocator::Name("on".to_string()),
             value: true,
             initiated_by: InitiatedBy::Hearth,
+            seen_at: None,
         })
         .await
         .unwrap();
@@ -1541,6 +1552,7 @@ mod tests {
                 property_id: PropertyLocator::Name("on".to_string()),
                 value: i % 2 == 0,
                 initiated_by: InitiatedBy::Hearth,
+                seen_at: None,
             })
             .await
             .unwrap();
@@ -1589,6 +1601,7 @@ mod tests {
             property_id: PropertyLocator::Name("on".to_string()),
             value,
             initiated_by: InitiatedBy::Device,
+            seen_at: None,
         }
     }
 

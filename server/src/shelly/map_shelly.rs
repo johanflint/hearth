@@ -3,6 +3,7 @@ use crate::domain::{Connectivity, Device, DeviceType};
 use crate::shelly::controller::CONTROLLER_ID;
 use crate::shelly::domain::{Component, PresenceZoneStatus, SwitchStatus};
 use crate::shelly::prober::ProbedDevice;
+use chrono::Utc;
 use std::collections::HashMap;
 use strum::IntoEnumIterator;
 use tracing::debug;
@@ -42,6 +43,7 @@ pub fn map_shelly(probed_device: &ProbedDevice) -> Option<Device> {
         name,
         claimable: true,
         properties,
+        last_seen: Some(Utc::now()),
         external_id: None,
         address: Some(probed_device.address.to_string()),
         controller_id: Some(CONTROLLER_ID),

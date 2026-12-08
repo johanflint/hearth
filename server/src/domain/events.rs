@@ -12,6 +12,8 @@ pub enum Event {
         property_id: PropertyLocator,
         value: bool,
         initiated_by: InitiatedBy,
+        /// When the device was reached, `None` when the report doesn't prove contact
+        seen_at: Option<DateTime<Utc>>,
     },
     ColorPropertyChanged {
         device_id: String,
@@ -19,24 +21,32 @@ pub enum Event {
         xy: CartesianCoordinate,
         gamut: Option<Gamut>,
         initiated_by: InitiatedBy,
+        /// When the device was reached, `None` when the report doesn't prove contact
+        seen_at: Option<DateTime<Utc>>,
     },
     DateTimePropertyChanged {
         device_id: String,
         property_id: PropertyLocator,
         value: Option<DateTime<Utc>>,
         initiated_by: InitiatedBy,
+        /// When the device was reached, `None` when the report doesn't prove contact
+        seen_at: Option<DateTime<Utc>>,
     },
     NumberPropertyChanged {
         device_id: String,
         property_id: PropertyLocator,
         value: Option<Number>,
         initiated_by: InitiatedBy,
+        /// When the device was reached, `None` when the report doesn't prove contact
+        seen_at: Option<DateTime<Utc>>,
     },
     EnumPropertyChanged {
         device_id: String,
         property_id: PropertyLocator,
         value: Option<String>,
         initiated_by: InitiatedBy,
+        /// When the device was reached, `None` when the report doesn't prove contact
+        seen_at: Option<DateTime<Utc>>,
     },
     DiscoveredGroups(Vec<Group>),
     GroupCreated(Group),

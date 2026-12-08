@@ -2,9 +2,10 @@ use crate::domain::property::{CartesianCoordinate, PropertyLocator};
 use crate::domain::{Event, InitiatedBy, Number};
 use crate::extensions::unsigned_ints_ext::MirekConversions;
 use crate::hue::domain::LightChanged;
+use chrono::{DateTime, Utc};
 use tracing::warn;
 
-pub fn map_light_changed_property(property: LightChanged, initiated_by: InitiatedBy) -> Vec<Event> {
+pub fn map_light_changed_property(property: LightChanged, initiated_by: InitiatedBy, at: DateTime<Utc>) -> Vec<Event> {
     let mut events = Vec::<Event>::with_capacity(4);
     if let Some(on) = property.on {
         events.push(Event::BooleanPropertyChanged {
@@ -12,6 +13,7 @@ pub fn map_light_changed_property(property: LightChanged, initiated_by: Initiate
             property_id: PropertyLocator::Name("on".to_string()),
             value: on.on,
             initiated_by,
+            seen_at: Some(at),
         });
     }
 
@@ -21,6 +23,7 @@ pub fn map_light_changed_property(property: LightChanged, initiated_by: Initiate
             property_id: PropertyLocator::Name("brightness".to_string()),
             value: Some(Number::Float(dimming.brightness)),
             initiated_by,
+            seen_at: Some(at),
         });
     }
 
@@ -37,6 +40,7 @@ pub fn map_light_changed_property(property: LightChanged, initiated_by: Initiate
                 property_id: PropertyLocator::Name("colorTemperature".to_string()),
                 value: Some(Number::PositiveInt(clamped.mirek_to_kelvin())),
                 initiated_by,
+                seen_at: Some(at),
             });
         }
     }
@@ -48,6 +52,7 @@ pub fn map_light_changed_property(property: LightChanged, initiated_by: Initiate
             xy: CartesianCoordinate::new(color.xy.x, color.xy.y),
             gamut: color.gamut.map(|mut g| g.take_gamut()),
             initiated_by,
+            seen_at: Some(at),
         });
     }
 
@@ -64,6 +69,10 @@ mod tests {
     use pretty_assertions::assert_eq;
     use rstest::rstest;
 
+    fn at() -> DateTime<Utc> {
+        "2026-12-07T21:00:00Z".parse().unwrap()
+    }
+
     #[test]
     fn maps_no_changes() {
         let light_changed = LightChanged {
@@ -75,7 +84,7 @@ mod tests {
             color: None,
         };
 
-        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth);
+        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth, at());
         assert_eq!(result.len(), 0);
     }
 
@@ -90,7 +99,7 @@ mod tests {
             color: None,
         };
 
-        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth);
+        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth, at());
         assert_eq!(result.len(), 1);
         assert_eq!(
             result[0],
@@ -99,6 +108,7 @@ mod tests {
                 property_id: PropertyLocator::Name("on".to_string()),
                 value: true,
                 initiated_by: InitiatedBy::Hearth,
+                seen_at: Some(at()),
             }
         );
     }
@@ -114,7 +124,7 @@ mod tests {
             color: None,
         };
 
-        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth);
+        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth, at());
         assert_eq!(result.len(), 1);
         assert_eq!(
             result[0],
@@ -123,6 +133,7 @@ mod tests {
                 property_id: PropertyLocator::Name("brightness".to_string()),
                 value: Some(Float(20.8)),
                 initiated_by: InitiatedBy::Hearth,
+                seen_at: Some(at()),
             }
         );
     }
@@ -138,7 +149,7 @@ mod tests {
             color: None,
         };
 
-        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth);
+        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth, at());
         assert_eq!(result.len(), 1);
         assert_eq!(
             result[0],
@@ -147,6 +158,7 @@ mod tests {
                 property_id: PropertyLocator::Name("colorTemperature".to_string()),
                 value: Some(PositiveInt(6535)),
                 initiated_by: InitiatedBy::Hearth,
+                seen_at: Some(at()),
             }
         );
     }
@@ -162,7 +174,7 @@ mod tests {
             color: None,
         };
 
-        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth);
+        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth, at());
         assert_eq!(result.len(), 0);
     }
 
@@ -179,7 +191,7 @@ mod tests {
             color: None,
         };
 
-        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth);
+        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth, at());
         assert_eq!(result.len(), 1);
         assert_eq!(
             result[0],
@@ -188,6 +200,7 @@ mod tests {
                 property_id: PropertyLocator::Name("colorTemperature".to_string()),
                 value: Some(PositiveInt(expected_kelvin)),
                 initiated_by: InitiatedBy::Hearth,
+                seen_at: Some(at()),
             }
         );
     }
@@ -210,7 +223,7 @@ mod tests {
             }),
         };
 
-        let result = map_light_changed_property(light_changed, InitiatedBy::External);
+        let result = map_light_changed_property(light_changed, InitiatedBy::External, at());
         assert_eq!(result.len(), 1);
         assert_eq!(
             result[0],
@@ -224,6 +237,7 @@ mod tests {
                     CartesianCoordinate::new(0.5, 0.6)
                 )),
                 initiated_by: InitiatedBy::External,
+                seen_at: Some(at()),
             }
         );
     }
@@ -239,7 +253,7 @@ mod tests {
             color: Some(ChangedColor { xy: Xy { x: 0.0, y: 0.0 }, gamut: None }),
         };
 
-        let events = map_light_changed_property(light_changed, InitiatedBy::External);
+        let events = map_light_changed_property(light_changed, InitiatedBy::External, at());
 
         assert_eq!(events.len(), 4);
         for event in events {

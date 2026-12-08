@@ -123,6 +123,7 @@ pub fn map_motion_sensors(
                 name: device_get.metadata.name,
                 claimable: false,
                 properties,
+                last_seen: None,
                 external_id: None,
                 address: None,
                 controller_id: Some(CONTROLLER_ID),

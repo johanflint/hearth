@@ -1,6 +1,7 @@
 use crate::domain::InitiatedBy;
 use crate::domain::property::{Property, PropertyError};
 use crate::store::DeviceMap;
+use chrono::{DateTime, Utc};
 use std::any::type_name;
 use std::sync::Arc;
 use thiserror::Error;
@@ -12,6 +13,7 @@ pub(crate) fn reduce_property_changed_event<F, T>(
     device_id: &str,
     property_id: &str,
     initiated_by: InitiatedBy,
+    seen_at: Option<DateTime<Utc>>,
     set_value: F,
 ) -> Result<bool, ReducerError>
 where
@@ -62,6 +64,10 @@ where
         );
     }
 
+    if seen_at.is_some() {
+        new_device.last_seen = seen_at;
+    }
+
     devices.insert(device_id.to_string(), Arc::new(new_device));
     Ok(changed)
 }
@@ -103,6 +109,7 @@ mod tests {
             "unknown",
             "on",
             InitiatedBy::Hearth,
+            None,
             |_: &mut BooleanProperty| Ok(()),
         );
 
@@ -118,6 +125,7 @@ mod tests {
             DEVICE_ID,
             "unknown",
             InitiatedBy::Hearth,
+            None,
             |_: &mut BooleanProperty| Ok(()),
         );
 
@@ -136,6 +144,7 @@ mod tests {
             DEVICE_ID,
             "on",
             InitiatedBy::Hearth,
+            None,
             |_: &mut NumberProperty| Ok(()),
         );
 
@@ -158,6 +167,7 @@ mod tests {
             DEVICE_ID,
             "on",
             InitiatedBy::Hearth,
+            None,
             |_: &mut BooleanProperty| Err(PropertyError::ReadOnly),
         );
 
@@ -174,6 +184,7 @@ mod tests {
             DEVICE_ID,
             "on",
             InitiatedBy::Hearth,
+            None,
             |p: &mut BooleanProperty| p.set_value(true),
         );
         assert_eq!(first, Ok(true), "the first update to a new value must report a change");
@@ -183,8 +194,54 @@ mod tests {
             DEVICE_ID,
             "on",
             InitiatedBy::Hearth,
+            None,
             |p: &mut BooleanProperty| p.set_value(true),
         );
         assert_eq!(duplicate, Ok(false), "re-applying the same value must not report a change");
+    }
+
+    #[test]
+    fn reduce_sets_last_seen_for_a_duplicate_value() {
+        let mut devices = create_devices(); // property "on" starts at false
+        let seen_at = "2026-12-07T21:00:00Z".parse().unwrap();
+
+        let result = reduce_property_changed_event(
+            &mut devices,
+            DEVICE_ID,
+            "on",
+            InitiatedBy::External,
+            Some(seen_at),
+            |p: &mut BooleanProperty| p.set_value(false),
+        );
+
+        assert_eq!(result, Ok(false));
+        assert_eq!(devices[DEVICE_ID].last_seen, Some(seen_at));
+    }
+
+    #[test]
+    fn reduce_keeps_last_seen_without_seen_at() {
+        let mut devices = create_devices();
+        let seen_at = "2026-12-07T21:00:00Z".parse().unwrap();
+        reduce_property_changed_event(
+            &mut devices,
+            DEVICE_ID,
+            "on",
+            InitiatedBy::External,
+            Some(seen_at),
+            |p: &mut BooleanProperty| p.set_value(true),
+        )
+        .unwrap();
+
+        let result = reduce_property_changed_event(
+            &mut devices,
+            DEVICE_ID,
+            "on",
+            InitiatedBy::External,
+            None,
+            |p: &mut BooleanProperty| p.set_value(false),
+        );
+
+        assert_eq!(result, Ok(true));
+        assert_eq!(devices[DEVICE_ID].last_seen, Some(seen_at));
     }
 }

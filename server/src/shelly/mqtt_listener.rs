@@ -5,6 +5,7 @@ use crate::mqtt::{MqttMessage, MqttService};
 use crate::shelly::domain::{PresenceZoneStatus, SwitchStatus};
 use crate::shelly::pending_writes::PendingWrites;
 use crate::store::StoreSnapshot;
+use chrono::Utc;
 use std::sync::Arc;
 use std::time::Instant;
 use thiserror::Error;
@@ -39,6 +40,7 @@ pub fn mqtt_listen(
                         debug!("⚠️ Ignoring message for unknown device '{device_id}'");
                         continue;
                     }
+                    let at = Utc::now();
                     let event = match &message {
                         ShellyMessage::Availability(status) => {
                             let value = if *status { Connectivity::Connected } else { Connectivity::Disconnected };
@@ -47,6 +49,8 @@ pub fn mqtt_listen(
                                 property_id: PropertyLocator::Name("connectivity".to_string()),
                                 value: Some(value.to_string()),
                                 initiated_by: InitiatedBy::External,
+                                // The broker publishes offline when it loses the device, so only online comes from the device
+                                seen_at: status.then_some(at),
                             }
                         }
                         ShellyMessage::Switch(status) => {
@@ -58,6 +62,7 @@ pub fn mqtt_listen(
                                 property_id,
                                 value: status.output,
                                 initiated_by,
+                                seen_at: Some(at),
                             }
                         }
                         ShellyMessage::PresenceZone(status) => {
@@ -67,6 +72,7 @@ pub fn mqtt_listen(
                                 property_id: PropertyLocator::ExternalId(format!("presencezone:{}", status.id)),
                                 value: status.value,
                                 initiated_by: InitiatedBy::External,
+                                seen_at: Some(at),
                             }
                         }
                     };
