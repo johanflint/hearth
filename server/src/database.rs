@@ -12,12 +12,12 @@ pub struct Database {
 }
 
 impl Database {
-    pub fn open(path: &Path) -> Result<Self, DatabaseError> {
+    pub fn open(path: &Path, migrations: &[&str]) -> Result<Self, DatabaseError> {
         let mut conn = Connection::open(path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.pragma_update(None, "busy_timeout", 5000)?;
-        run_migrations(&mut conn)?;
+        run_migrations(&mut conn, migrations)?;
 
         Ok(Self { conn: Arc::new(Mutex::new(conn)) })
     }
@@ -41,27 +41,27 @@ impl Database {
     }
 }
 
-fn run_migrations(conn: &mut Connection) -> Result<(), DatabaseError> {
+fn run_migrations(conn: &mut Connection, migrations: &[&str]) -> Result<(), DatabaseError> {
     let current_version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     let current_version = current_version as usize;
 
-    if current_version > MIGRATIONS.len() {
-        return Err(UnsupportedSchemaVersion { found: current_version, supported: MIGRATIONS.len() });
+    if current_version > migrations.len() {
+        return Err(UnsupportedSchemaVersion { found: current_version, supported: migrations.len() });
     }
 
-    debug!("Running migrations... current version {}, target version {}", current_version, MIGRATIONS.len());
-    for (index, migration) in MIGRATIONS.iter().enumerate().skip(current_version) {
+    debug!("Running migrations... current version {}, target version {}", current_version, migrations.len());
+    for (index, migration) in migrations.iter().enumerate().skip(current_version) {
         let tx = conn.transaction()?;
         tx.execute_batch(migration)?;
         tx.pragma_update(None, "user_version", (index + 1) as i64)?;
         tx.commit()?;
     }
-    info!("Running migrations... OK, {} executed", MIGRATIONS.len() - current_version);
+    info!("Running migrations... OK, {} executed", migrations.len() - current_version);
 
     Ok(())
 }
 
-const MIGRATIONS: &[&str] = &[
+pub const MIGRATIONS: &[&str] = &[
     // v1: initial schema
     "CREATE TABLE flows (
         id TEXT PRIMARY KEY,
@@ -151,7 +151,7 @@ mod tests {
     }
 
     fn open_in_memory() -> Database {
-        Database::open(Path::new(":memory:")).expect("failed to open in-memory database")
+        Database::open(Path::new(":memory:"), MIGRATIONS).expect("failed to open in-memory database")
     }
 
     // A named in-memory database that is shared between connections and lives as long as one of them is open
@@ -187,14 +187,14 @@ mod tests {
     #[test]
     fn open_skips_migrations_that_already_ran() {
         let path = shared_in_memory_path("open_skips_migrations_that_already_ran");
-        let first = Database::open(Path::new(&path)).expect("first open");
+        let first = Database::open(Path::new(&path), MIGRATIONS).expect("first open");
         let first_conn = first.conn.lock().unwrap();
         first_conn
             .execute("INSERT INTO flows (id, revision, document, created_at) VALUES ('flow', 0, '{}', 'now')", [])
             .unwrap();
 
         // Rerunning v1 would fail, because the flows table already exists
-        let second = Database::open(Path::new(&path)).expect("second open");
+        let second = Database::open(Path::new(&path), MIGRATIONS).expect("second open");
 
         let conn = second.conn.lock().unwrap();
         assert_eq!(user_version(&conn), MIGRATIONS.len() as i64);
@@ -209,7 +209,7 @@ mod tests {
         let conn = Connection::open(&path).unwrap();
         conn.pragma_update(None, "user_version", newer_version as i64).unwrap();
 
-        let result = Database::open(Path::new(&path));
+        let result = Database::open(Path::new(&path), MIGRATIONS);
 
         assert!(
             matches!(result, Err(UnsupportedSchemaVersion { found, supported }) if found == newer_version && supported == MIGRATIONS.len()),

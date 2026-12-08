@@ -1,4 +1,5 @@
 use crate::app_config::AppConfig;
+use crate::database;
 use crate::database::Database;
 use crate::domain::{Permission, Token};
 use crate::repositories::{StoredUser, TokenInsertError, TokenRepository, UserInsertError, UserRepository};
@@ -62,11 +63,11 @@ pub async fn run(command: Command, config: &AppConfig) -> Result<(), Box<dyn Err
     match command {
         Command::User(UserCommand::Create { name, admin }) => {
             let name = validated_name(&name)?;
-            let database = Database::open(Path::new(config.db().file_name()))?;
+            let database = Database::open(Path::new(config.db().file_name()), database::MIGRATIONS)?;
             create_user(&UserRepository::new(database), name, admin).await
         }
         Command::Token(command) => {
-            let database = Database::open(Path::new(config.db().file_name()))?;
+            let database = Database::open(Path::new(config.db().file_name()), database::MIGRATIONS)?;
             let users = UserRepository::new(database.clone());
             let tokens = TokenRepository::new(database);
             match command {
@@ -177,7 +178,8 @@ mod tests {
     }
 
     fn fixture() -> Fixture {
-        let database = Database::open(Path::new(":memory:")).expect("failed to open in-memory database");
+        let database =
+            Database::open(Path::new(":memory:"), database::MIGRATIONS).expect("failed to open in-memory database");
         Fixture {
             users: UserRepository::new(database.clone()),
             tokens: TokenRepository::new(database.clone()),

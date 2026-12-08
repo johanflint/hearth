@@ -109,7 +109,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         None
     };
 
-    let database = Database::open(Path::new(config.db().file_name()))?;
+    let database = Database::open(Path::new(config.db().file_name()), database::MIGRATIONS)?;
     info!("✅  Started database");
 
     let flow_repository = Arc::new(FlowRepository::new(database.clone()));

@@ -273,7 +273,8 @@ mod tests {
     use std::path::Path;
 
     fn open_in_memory() -> PresetRepository {
-        let database = Database::open(Path::new(":memory:")).expect("failed to open in-memory database");
+        let database = Database::open(Path::new(":memory:"), crate::database::MIGRATIONS)
+            .expect("failed to open in-memory database");
         PresetRepository::new(database)
     }
 
