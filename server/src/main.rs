@@ -114,7 +114,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     info!("✅  Started database");
 
     let event_log_database = Database::open(Path::new(config.db().event_log_file_name()), event_log::MIGRATIONS)?;
-    let event_log = event_log::spawn(event_log_database);
+    let event_log = event_log::spawn(event_log_database, config.db().event_log_retention());
     info!("✅  Started event log");
 
     let flow_repository = Arc::new(FlowRepository::new(database.clone()));

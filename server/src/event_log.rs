@@ -1,14 +1,16 @@
 use crate::database::{Database, DatabaseError};
 use crate::domain::{DispatchId, InitiatedBy};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use rusqlite::{Connection, params};
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 use thiserror::Error;
 use tokio::sync::mpsc;
 use tokio::task;
-use tracing::warn;
+use tracing::{info, warn};
 
 const BUFFER_SIZE: usize = 1024;
+const PRUNE_INTERVAL: Duration = Duration::from_hours(1);
 
 type DeviceId = String;
 type PropertyId = String;
@@ -34,9 +36,9 @@ pub enum EventLogMessage {
 pub type EventLogSender = mpsc::Sender<EventLogMessage>;
 
 /// Starts writing the messages it receives to the event log and returns the sender to send them with
-pub fn spawn(database: Database) -> EventLogSender {
+pub fn spawn(database: Database, retention: TimeDelta) -> EventLogSender {
     let (tx, rx) = mpsc::channel(BUFFER_SIZE);
-    task::spawn(receive(database, rx));
+    task::spawn(receive(database, rx, retention));
     tx
 }
 
@@ -47,8 +49,19 @@ pub fn send(tx: &EventLogSender, message: EventLogMessage) {
     }
 }
 
-async fn receive(database: Database, mut rx: mpsc::Receiver<EventLogMessage>) {
+async fn receive(database: Database, mut rx: mpsc::Receiver<EventLogMessage>, retention: TimeDelta) {
+    let mut last_pruned: Option<Instant> = None;
     while let Some(message) = rx.recv().await {
+        if last_pruned.is_none_or(|at| at.elapsed() > PRUNE_INTERVAL) {
+            let before = Utc::now() - retention;
+            match database.call(move |conn| prune(conn, before)).await {
+                Ok(0) => {}
+                Ok(deleted) => info!("🧹 Pruned {deleted} rows before {before} from the event log"),
+                Err(e) => warn!("⚠️ Unable to prune the event log: {e}"),
+            }
+            last_pruned = Some(Instant::now());
+        }
+
         if let Err(e) = database.call(move |conn| write(conn, message)).await {
             warn!("⚠️ Unable to write to the event log: {e}");
         }
@@ -81,6 +94,17 @@ fn write(conn: &mut Connection, message: EventLogMessage) -> Result<(), EventLog
     Ok(())
 }
 
+/// Deletes the events and dispatches before the given moment and returns how many rows it deleted
+fn prune(conn: &mut Connection, before: DateTime<Utc>) -> Result<usize, EventLogError> {
+    // `at` is always written by `to_rfc3339` in UTC, so comparing the text compares the moments
+    let before = before.to_rfc3339();
+    let events = conn.execute("DELETE FROM events WHERE at < ?1", params![before]).map_err(DatabaseError::from)?;
+    let dispatches =
+        conn.execute("DELETE FROM dispatches WHERE at < ?1", params![before]).map_err(DatabaseError::from)?;
+
+    Ok(events + dispatches)
+}
+
 #[derive(Error, Debug)]
 pub enum EventLogError {
     #[error(transparent)]
@@ -108,7 +132,8 @@ pub const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX events_device_at ON events(device_id, at);
     CREATE INDEX events_at ON events(at);
-    CREATE INDEX events_dispatch_id ON events(dispatch_id);",
+    CREATE INDEX events_dispatch_id ON events(dispatch_id);
+    CREATE INDEX dispatches_at ON dispatches(at);",
 ];
 
 #[cfg(test)]
@@ -237,5 +262,47 @@ mod tests {
         let (.., initiated_by, dispatch_id) = write_and_read_event(property_changed(initiated_by)).await;
 
         assert_eq!((initiated_by.as_str(), dispatch_id), (expected, None));
+    }
+
+    fn at(rfc3339: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(rfc3339).unwrap().to_utc()
+    }
+
+    fn select_at(conn: &Connection, table: &str) -> Result<Vec<String>, EventLogError> {
+        let mut statement =
+            conn.prepare(&format!("SELECT at FROM {table} ORDER BY id")).map_err(DatabaseError::from)?;
+        let rows = statement.query_map([], |row| row.get(0)).map_err(DatabaseError::from)?;
+        Ok(rows.collect::<Result<_, _>>().map_err(DatabaseError::from)?)
+    }
+
+    #[tokio::test]
+    async fn prune_deletes_the_rows_before_the_cutoff() {
+        let database = Database::open(Path::new(":memory:"), MIGRATIONS).unwrap();
+        let ats = [at("2026-01-02T03:04:04.500Z"), at("2026-01-02T03:04:05Z"), at("2026-01-02T03:04:05.250Z")];
+
+        let (deleted, dispatches, events) = database
+            .call(move |conn| {
+                for at in ats {
+                    write(conn, EventLogMessage::Dispatched { id: DispatchId::new(), at, origins: Origins::new() })?;
+                    write(
+                        conn,
+                        EventLogMessage::PropertyChanged {
+                            at,
+                            device_id: "device_id".to_string(),
+                            property_id: "on".to_string(),
+                            old_value: None,
+                            new_value: "true".to_string(),
+                            initiated_by: InitiatedBy::Device,
+                        },
+                    )?;
+                }
+                let deleted = prune(conn, ats[1])?;
+                Ok::<_, EventLogError>((deleted, select_at(conn, "dispatches")?, select_at(conn, "events")?))
+            })
+            .await
+            .unwrap();
+
+        let kept = vec!["2026-01-02T03:04:05+00:00".to_string(), "2026-01-02T03:04:05.250+00:00".to_string()];
+        assert_eq!((deleted, dispatches, events), (2, kept.clone(), kept));
     }
 }
