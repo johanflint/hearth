@@ -6,7 +6,8 @@
     "client_request_timeout_ms": 1000
   },
   "db": {
-    "file_name": "hearth.db"
+    "file_name": "hearth.db",
+    "event_log_file_name": "events.db",
   },
   "flows": {
     "directory": ""

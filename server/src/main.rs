@@ -38,6 +38,7 @@ mod cli;
 mod core_tasks;
 mod database;
 mod domain;
+mod event_log;
 mod execute_flows;
 mod extensions;
 mod flow_engine;
@@ -112,6 +113,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let database = Database::open(Path::new(config.db().file_name()), database::MIGRATIONS)?;
     info!("✅  Started database");
 
+    let event_log_database = Database::open(Path::new(config.db().event_log_file_name()), event_log::MIGRATIONS)?;
+    let event_log = event_log::spawn(event_log_database);
+    info!("✅  Started event log");
+
     let flow_repository = Arc::new(FlowRepository::new(database.clone()));
     let flows = flow_loader::load_flows_from_repository(&flow_repository).await?;
     let flow_registry = Arc::new(FlowRegistry::new(flows));
@@ -147,6 +152,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let preset_registry_clone = preset_registry.clone();
     let flow_run_environment = FlowRunEnvironment {
         flow_run_reporter: flow_run_reporter.clone(),
+        event_log,
         geo_location: config.geo_location().clone(),
         timezone: config.timezone(),
     };

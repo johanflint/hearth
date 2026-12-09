@@ -96,11 +96,16 @@ impl Core {
 #[derive(Debug, Deserialize)]
 pub struct Db {
     file_name: String,
+    event_log_file_name: String,
 }
 
 impl Db {
     pub fn file_name(&self) -> &str {
         &self.file_name
+    }
+
+    pub fn event_log_file_name(&self) -> &str {
+        &self.event_log_file_name
     }
 }
 
@@ -223,7 +228,7 @@ impl AppConfigBuilder {
                     client_connection_timeout_ms: 100,
                     client_request_timeout_ms: 100,
                 },
-                db: Db { file_name: "hearth.db".to_string() },
+                db: Db { file_name: "hearth.db".to_string(), event_log_file_name: "events.db".to_string() },
                 mqtt: Mqtt {
                     enabled: true,
                     host: "127.0.0.1".to_string(),

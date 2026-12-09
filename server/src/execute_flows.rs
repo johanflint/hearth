@@ -1,13 +1,15 @@
 use crate::attention::FlowRunReporter;
 use crate::claim_registry::{AuthorizeError, Claim, ClaimOrigin};
-use crate::domain::{ClaimMode, Command, Controller, Device, GeoLocation, controller_registry};
+use crate::domain::{ClaimMode, Command, Controller, Device, DispatchId, GeoLocation, controller_registry};
+use crate::event_log::{EventLogMessage, EventLogSender, Origins};
 use crate::flow_engine::flow::Flow;
 use crate::flow_engine::property_command::ResolvedPropertyCommand;
 use crate::flow_engine::{CommandMap, Context, FlowEngineError, FlowExecutionReport};
 use crate::preset_registry::PresetRegistry;
 use crate::scheduler::SchedulerCommand;
 use crate::store::{PropertyChange, StoreSnapshot};
-use crate::{claim_registry, flow_engine};
+use crate::{claim_registry, event_log, flow_engine};
+use chrono::Utc;
 use chrono_tz::Tz;
 use futures::stream::FuturesUnordered;
 use futures::stream::StreamExt;
@@ -21,6 +23,7 @@ type ZoneId = String;
 type GroupId = String;
 type DeviceId = String;
 type PropertyId = String;
+type FlowId = String;
 
 #[derive(Debug)]
 struct Proposal<T> {
@@ -40,6 +43,7 @@ pub struct DispatchCommand {
     pub group_id: Option<GroupId>,
     pub claim: Option<Claim>,
     pub properties: HashMap<PropertyId, ResolvedPropertyCommand>,
+    pub flow_ids: HashMap<PropertyId, Vec<FlowId>>,
 }
 
 pub type DispatchMap = HashMap<DeviceId, DispatchCommand>;
@@ -47,6 +51,7 @@ pub type DispatchMap = HashMap<DeviceId, DispatchCommand>;
 #[derive(Debug, Clone)]
 pub struct FlowRunEnvironment {
     pub flow_run_reporter: Arc<FlowRunReporter>,
+    pub event_log: EventLogSender,
     pub geo_location: GeoLocation,
     pub timezone: Tz,
 }
@@ -72,7 +77,7 @@ pub async fn execute_flow(
     };
 
     let dispatch_map = merge_command_maps(vec![report]);
-    dispatch_commands(&snapshot, dispatch_map).await;
+    dispatch_commands(&snapshot, dispatch_map, &environment.event_log).await;
 }
 
 #[instrument(skip_all)]
@@ -98,7 +103,7 @@ pub async fn execute_flows(
     .await;
 
     let dispatch_map = merge_command_maps(results.into_iter().flatten().collect());
-    dispatch_commands(&snapshot, dispatch_map).await;
+    dispatch_commands(&snapshot, dispatch_map, &environment.event_log).await;
 }
 
 fn report_run(
@@ -178,7 +183,10 @@ fn merge_command_maps(reports: Vec<(Arc<Flow>, FlowExecutionReport)>) -> Dispatc
             log_conflict(&device_id, &property_id, &writes);
             continue;
         };
-        merged_map.entry(device_id).or_default().properties.insert(property_id, command.clone());
+
+        let dispatch_command = merged_map.entry(device_id).or_default();
+        dispatch_command.properties.insert(property_id.clone(), command.clone());
+        dispatch_command.flow_ids.insert(property_id, flow_ids(&writes));
     }
 
     for (device_id, claims) in claim_proposals {
@@ -214,8 +222,8 @@ fn describe<T: Debug>(proposals: &[Proposal<T>]) -> Vec<String> {
     descriptions
 }
 
-fn flow_ids<T>(proposals: &[Proposal<T>]) -> Vec<String> {
-    let mut flow_ids: Vec<String> = proposals.iter().map(|p| p.origin.id().to_string()).collect();
+fn flow_ids<T>(proposals: &[Proposal<T>]) -> Vec<FlowId> {
+    let mut flow_ids: Vec<FlowId> = proposals.iter().map(|p| p.origin.id().to_string()).collect();
     flow_ids.sort_unstable();
     flow_ids
 }
@@ -226,11 +234,14 @@ struct DeviceDispatch {
     device: Arc<Device>,
     controller: Arc<dyn Controller>,
     properties: HashMap<PropertyId, ResolvedPropertyCommand>,
+    flow_ids: HashMap<PropertyId, Vec<FlowId>>,
 }
 
-async fn dispatch_commands(snapshot: &StoreSnapshot, dispatch_map: DispatchMap) {
+async fn dispatch_commands(snapshot: &StoreSnapshot, dispatch_map: DispatchMap, event_log: &EventLogSender) {
     let dispatches = authorize_dispatches(snapshot, dispatch_map);
-    for (controller, command) in controller_commands(snapshot, dispatches) {
+    for (controller, command, origins) in controller_commands(snapshot, dispatches) {
+        let dispatch_id = DispatchId::new();
+        event_log::send(event_log, EventLogMessage::Dispatched { id: dispatch_id, at: Utc::now(), origins });
         controller.execute(command).await;
     }
 }
@@ -256,6 +267,9 @@ fn authorize_dispatches(snapshot: &StoreSnapshot, dispatch_map: DispatchMap) -> 
             continue;
         }
 
+        let mut flow_ids = device_command.flow_ids;
+        flow_ids.retain(|property_id, _| properties.contains_key(property_id));
+
         let Some(controller) = device.controller_id.and_then(controller_registry::get) else {
             warn!(device_id, "⚠️ Device '{}' is not tied to a controller", device.name);
             continue;
@@ -268,6 +282,7 @@ fn authorize_dispatches(snapshot: &StoreSnapshot, dispatch_map: DispatchMap) -> 
                 device: device.clone(),
                 controller,
                 properties,
+                flow_ids,
             },
         );
     }
@@ -313,7 +328,7 @@ fn filter_flow_editable_properties(
 fn controller_commands(
     snapshot: &StoreSnapshot,
     mut dispatches: HashMap<DeviceId, DeviceDispatch>,
-) -> Vec<(Arc<dyn Controller>, Command)> {
+) -> Vec<(Arc<dyn Controller>, Command, Origins)> {
     let mut commands = Vec::new();
     let zone_ids: BTreeSet<ZoneId> = dispatches.values().filter_map(|d| d.zone_id.clone()).collect();
     for zone_id in zone_ids {
@@ -324,13 +339,15 @@ fn controller_commands(
             continue;
         }
 
-        let mut members = member_ids.iter().filter_map(|id| dispatches.remove(id));
+        let members: Vec<DeviceDispatch> = member_ids.iter().filter_map(|id| dispatches.remove(id)).collect();
+        let origins = origins(&members);
+        let mut members = members.into_iter();
         let Some(first) = members.next() else { continue };
 
         let controller = first.controller;
         let property = Arc::new(first.properties);
         let devices = std::iter::once(first.device).chain(members.map(|member| member.device)).collect();
-        commands.push((controller, Command::ControlZone { zone: zone.clone(), devices, property }));
+        commands.push((controller, Command::ControlZone { zone: zone.clone(), devices, property }, origins));
     }
     let group_ids: BTreeSet<GroupId> = dispatches.values().filter_map(|d| d.group_id.clone()).collect();
     for group_id in group_ids {
@@ -343,18 +360,21 @@ fn controller_commands(
             continue;
         }
 
-        let mut members = group.device_ids.iter().filter_map(|id| dispatches.remove(id));
+        let members: Vec<DeviceDispatch> = group.device_ids.iter().filter_map(|id| dispatches.remove(id)).collect();
+        let origins = origins(&members);
+        let mut members = members.into_iter();
         let Some(first) = members.next() else { continue };
 
         let controller = first.controller;
         let property = Arc::new(first.properties);
         let devices = std::iter::once(first.device).chain(members.map(|member| member.device)).collect();
-        commands.push((controller, Command::ControlGroup { group: group.clone(), devices, property }));
+        commands.push((controller, Command::ControlGroup { group: group.clone(), devices, property }, origins));
     }
 
     let device_commands = dispatches.into_values().map(|dispatch| {
+        let origins = origins(std::slice::from_ref(&dispatch));
         let command = Command::ControlDevice { device: dispatch.device, property: Arc::new(dispatch.properties) };
-        (dispatch.controller, command)
+        (dispatch.controller, command, origins)
     });
 
     commands.extend(device_commands);
@@ -383,6 +403,13 @@ fn is_exact_match(
     true
 }
 
+fn origins(dispatches: &[DeviceDispatch]) -> Origins {
+    dispatches
+        .iter()
+        .map(|dispatch| (dispatch.device.id.clone(), dispatch.flow_ids.clone().into_iter().collect()))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -397,6 +424,7 @@ mod tests {
     use pretty_assertions::assert_eq;
     use rstest::rstest;
     use std::any::Any;
+    use std::collections::BTreeMap;
     use std::time::Duration;
     use tokio::sync::mpsc;
 
@@ -455,8 +483,18 @@ mod tests {
         Arc::new(Flow::new(id.to_string(), id.to_string(), None, None, Arc::new(start_node), HashMap::new()).unwrap())
     }
 
-    fn device_command(properties: HashMap<String, ResolvedPropertyCommand>) -> DispatchCommand {
-        DispatchCommand { group_id: None, claim: None, properties, ..Default::default() }
+    fn device_command(properties: HashMap<String, ResolvedPropertyCommand>, flow_ids: &[&str]) -> DispatchCommand {
+        let flow_ids = property_flow_ids(&properties, flow_ids);
+        DispatchCommand { group_id: None, claim: None, properties, flow_ids, ..Default::default() }
+    }
+
+    // Every property is proposed by the same flows
+    fn property_flow_ids(
+        properties: &HashMap<String, ResolvedPropertyCommand>,
+        flow_ids: &[&str],
+    ) -> HashMap<PropertyId, Vec<FlowId>> {
+        let flow_ids: Vec<FlowId> = flow_ids.iter().map(|id| id.to_string()).collect();
+        properties.keys().map(|property_id| (property_id.clone(), flow_ids.clone())).collect()
     }
 
     fn flow_claim(mode: ClaimMode, flow_ids: &[&str]) -> Option<Claim> {
@@ -481,10 +519,10 @@ mod tests {
             result,
             HashMap::from([(
                 DEVICE_ID.to_string(),
-                device_command(HashMap::from([(
-                    "property_id".to_string(),
-                    resolved_property_command(Value::Boolean(true))
-                )]))
+                device_command(
+                    HashMap::from([("property_id".to_string(), resolved_property_command(Value::Boolean(true)))]),
+                    &["flow"]
+                )
             )])
         );
     }
@@ -510,7 +548,10 @@ mod tests {
             result,
             HashMap::from([(
                 DEVICE_ID.to_string(),
-                device_command(HashMap::from([("property_id".to_string(), resolved_property_command(value))]))
+                device_command(
+                    HashMap::from([("property_id".to_string(), resolved_property_command(value))]),
+                    &["flow", "other_flow"]
+                )
             )])
         );
     }
@@ -538,10 +579,10 @@ mod tests {
             result,
             HashMap::from([(
                 DEVICE_ID.to_string(),
-                device_command(HashMap::from([(
-                    "property_id".to_string(),
-                    resolved_property_command(Value::Boolean(true))
-                )]))
+                device_command(
+                    HashMap::from([("property_id".to_string(), resolved_property_command(Value::Boolean(true)))]),
+                    &["flow", "other_flow", "third_flow"]
+                )
             )])
         );
     }
@@ -577,7 +618,7 @@ mod tests {
             result,
             HashMap::from([(
                 DEVICE_ID.to_string(),
-                device_command(HashMap::from([("property_id".to_string(), command)]))
+                device_command(HashMap::from([("property_id".to_string(), command)]), &["flow", "other_flow"])
             )])
         );
     }
@@ -631,10 +672,10 @@ mod tests {
             result,
             HashMap::from([(
                 DEVICE_ID.to_string(),
-                device_command(HashMap::from([(
-                    "property2_id".to_string(),
-                    resolved_property_command(Value::Boolean(false))
-                )]))
+                device_command(
+                    HashMap::from([("property2_id".to_string(), resolved_property_command(Value::Boolean(false)))]),
+                    &["other_flow"]
+                )
             )])
         );
     }
@@ -664,17 +705,23 @@ mod tests {
             HashMap::from([
                 (
                     DEVICE_ID.to_string(),
-                    device_command(HashMap::from([(
-                        "property_id".to_string(),
-                        resolved_property_command(Value::Number(Number::PositiveInt(42)))
-                    )]))
+                    device_command(
+                        HashMap::from([(
+                            "property_id".to_string(),
+                            resolved_property_command(Value::Number(Number::PositiveInt(42)))
+                        )]),
+                        &["flow"]
+                    )
                 ),
                 (
                     DEVICE2_ID.to_string(),
-                    device_command(HashMap::from([(
-                        "property_id".to_string(),
-                        resolved_property_command(Value::Number(Number::PositiveInt(42)))
-                    )]))
+                    device_command(
+                        HashMap::from([(
+                            "property_id".to_string(),
+                            resolved_property_command(Value::Number(Number::PositiveInt(42)))
+                        )]),
+                        &["other_flow"]
+                    )
                 ),
             ])
         );
@@ -696,6 +743,7 @@ mod tests {
                     group_id: None,
                     claim: flow_claim(claim, &["flow"]),
                     properties: on_command(),
+                    flow_ids: property_flow_ids(&on_command(), &["flow"]),
                     ..Default::default()
                 }
             )])
@@ -737,6 +785,7 @@ mod tests {
                     group_id: None,
                     claim: flow_claim(ClaimMode::Claim, &["flow", "other_flow"]),
                     properties: on_command(),
+                    flow_ids: property_flow_ids(&on_command(), &["flow", "other_flow"]),
                     ..Default::default()
                 }
             )])
@@ -758,6 +807,7 @@ mod tests {
                     group_id: None,
                     claim: flow_claim(ClaimMode::Claim, &["flow"]),
                     properties: on_command(),
+                    flow_ids: property_flow_ids(&on_command(), &["flow", "other_flow"]),
                     ..Default::default()
                 }
             )])
@@ -771,7 +821,10 @@ mod tests {
 
         let result = merge_command_maps(vec![(create_flow("flow"), report), (create_flow("other_flow"), report2)]);
 
-        assert_eq!(result, HashMap::from([(DEVICE_ID.to_string(), device_command(on_command()))]));
+        assert_eq!(
+            result,
+            HashMap::from([(DEVICE_ID.to_string(), device_command(on_command(), &["flow", "other_flow"]))])
+        );
     }
 
     #[test]
@@ -816,12 +869,20 @@ mod tests {
         );
     }
 
-    fn group_command(group_id: &str, properties: HashMap<String, ResolvedPropertyCommand>) -> DispatchCommand {
-        DispatchCommand { group_id: Some(group_id.to_string()), claim: None, properties, ..Default::default() }
+    fn group_command(
+        group_id: &str,
+        properties: HashMap<String, ResolvedPropertyCommand>,
+        flow_ids: &[&str],
+    ) -> DispatchCommand {
+        DispatchCommand { group_id: Some(group_id.to_string()), ..device_command(properties, flow_ids) }
     }
 
-    fn zone_command(zone_id: &str, properties: HashMap<String, ResolvedPropertyCommand>) -> DispatchCommand {
-        DispatchCommand { zone_id: Some(zone_id.to_string()), claim: None, properties, ..Default::default() }
+    fn zone_command(
+        zone_id: &str,
+        properties: HashMap<String, ResolvedPropertyCommand>,
+        flow_ids: &[&str],
+    ) -> DispatchCommand {
+        DispatchCommand { zone_id: Some(zone_id.to_string()), ..device_command(properties, flow_ids) }
     }
 
     #[test]
@@ -830,7 +891,7 @@ mod tests {
 
         let result = merge_command_maps(vec![(create_flow("flow"), report)]);
 
-        assert_eq!(result, HashMap::from([(DEVICE_ID.to_string(), group_command("room", on_command()))]));
+        assert_eq!(result, HashMap::from([(DEVICE_ID.to_string(), group_command("room", on_command(), &["flow"]))]));
     }
 
     #[test]
@@ -840,7 +901,10 @@ mod tests {
 
         let result = merge_command_maps(vec![(create_flow("flow"), report), (create_flow("other_flow"), report2)]);
 
-        assert_eq!(result, HashMap::from([(DEVICE_ID.to_string(), group_command("room", on_command()))]));
+        assert_eq!(
+            result,
+            HashMap::from([(DEVICE_ID.to_string(), group_command("room", on_command(), &["flow", "other_flow"]))])
+        );
     }
 
     #[test]
@@ -850,7 +914,10 @@ mod tests {
 
         let result = merge_command_maps(vec![(create_flow("flow"), report), (create_flow("other_flow"), report2)]);
 
-        assert_eq!(result, HashMap::from([(DEVICE_ID.to_string(), group_command("room", on_command()))]));
+        assert_eq!(
+            result,
+            HashMap::from([(DEVICE_ID.to_string(), group_command("room", on_command(), &["flow", "other_flow"]))])
+        );
     }
 
     #[test]
@@ -860,7 +927,10 @@ mod tests {
 
         let result = merge_command_maps(vec![(create_flow("flow"), report), (create_flow("other_flow"), report2)]);
 
-        assert_eq!(result, HashMap::from([(DEVICE_ID.to_string(), device_command(on_command()))]));
+        assert_eq!(
+            result,
+            HashMap::from([(DEVICE_ID.to_string(), device_command(on_command(), &["flow", "other_flow"]))])
+        );
     }
 
     #[test]
@@ -869,7 +939,10 @@ mod tests {
 
         let result = merge_command_maps(vec![(create_flow("flow"), report)]);
 
-        assert_eq!(result, HashMap::from([(DEVICE_ID.to_string(), zone_command("downstairs", on_command()))]));
+        assert_eq!(
+            result,
+            HashMap::from([(DEVICE_ID.to_string(), zone_command("downstairs", on_command(), &["flow"]))])
+        );
     }
 
     #[test]
@@ -879,7 +952,10 @@ mod tests {
 
         let result = merge_command_maps(vec![(create_flow("flow"), report), (create_flow("other_flow"), report2)]);
 
-        assert_eq!(result, HashMap::from([(DEVICE_ID.to_string(), zone_command("downstairs", on_command()))]));
+        assert_eq!(
+            result,
+            HashMap::from([(DEVICE_ID.to_string(), zone_command("downstairs", on_command(), &["flow", "other_flow"]))])
+        );
     }
 
     #[test]
@@ -889,7 +965,10 @@ mod tests {
 
         let result = merge_command_maps(vec![(create_flow("flow"), report), (create_flow("other_flow"), report2)]);
 
-        assert_eq!(result, HashMap::from([(DEVICE_ID.to_string(), zone_command("downstairs", on_command()))]));
+        assert_eq!(
+            result,
+            HashMap::from([(DEVICE_ID.to_string(), zone_command("downstairs", on_command(), &["flow", "other_flow"]))])
+        );
     }
 
     #[test]
@@ -899,7 +978,10 @@ mod tests {
 
         let result = merge_command_maps(vec![(create_flow("flow"), report), (create_flow("other_flow"), report2)]);
 
-        assert_eq!(result, HashMap::from([(DEVICE_ID.to_string(), device_command(on_command()))]));
+        assert_eq!(
+            result,
+            HashMap::from([(DEVICE_ID.to_string(), device_command(on_command(), &["flow", "other_flow"]))])
+        );
     }
 
     #[test]
@@ -913,6 +995,7 @@ mod tests {
             zone_id: Some("downstairs".to_string()),
             group_id: Some("room".to_string()),
             properties: on_command(),
+            flow_ids: property_flow_ids(&on_command(), &["flow", "other_flow"]),
             ..Default::default()
         };
         assert_eq!(result, HashMap::from([(DEVICE_ID.to_string(), expected)]));
@@ -1051,7 +1134,7 @@ mod tests {
     fn authorize_dispatches_keeps_the_group_device_controller_and_properties() {
         let device_id = "authorize_device";
         let snapshot = snapshot_with_device(controlled_device(device_id, Some(STUB_CONTROLLER_ID)));
-        let dispatch_map = HashMap::from([(device_id.to_string(), group_command("room", on_command()))]);
+        let dispatch_map = HashMap::from([(device_id.to_string(), group_command("room", on_command(), &["flow"]))]);
 
         let dispatches = authorize_dispatches(&snapshot, dispatch_map);
 
@@ -1061,11 +1144,26 @@ mod tests {
         assert_eq!(dispatch.device.id, device_id);
         assert_eq!(dispatch.controller.id(), STUB_CONTROLLER_ID);
         assert_eq!(dispatch.properties, on_command());
+        assert_eq!(dispatch.flow_ids, property_flow_ids(&on_command(), &["flow"]));
+    }
+
+    #[test]
+    fn authorize_dispatches_drops_the_flow_ids_of_skipped_properties() {
+        let device = controlled_device("authorize_partially_writable_device", Some(STUB_CONTROLLER_ID));
+        let mut properties = on_command();
+        properties.insert("unknown".to_string(), resolved_property_command(Value::Boolean(true)));
+        let dispatch_map = HashMap::from([(device.id.clone(), device_command(properties, &["flow"]))]);
+
+        let dispatches = authorize_dispatches(&snapshot_with_device(device), dispatch_map);
+
+        let dispatch = &dispatches["authorize_partially_writable_device"];
+        assert_eq!(dispatch.flow_ids, property_flow_ids(&on_command(), &["flow"]));
     }
 
     #[test]
     fn authorize_dispatches_skips_an_unknown_device() {
-        let dispatch_map = HashMap::from([("authorize_unknown_device".to_string(), device_command(on_command()))]);
+        let dispatch_map =
+            HashMap::from([("authorize_unknown_device".to_string(), device_command(on_command(), &["flow"]))]);
 
         let dispatches = authorize_dispatches(&StoreSnapshot::default(), dispatch_map);
 
@@ -1076,7 +1174,7 @@ mod tests {
     fn authorize_dispatches_skips_a_claimed_device_without_a_claim() {
         let device = controlled_device("authorize_claimed_device", Some(STUB_CONTROLLER_ID));
         claim_registry::claim(&device, ClaimOrigin::External).unwrap();
-        let dispatch_map = HashMap::from([(device.id.clone(), device_command(on_command()))]);
+        let dispatch_map = HashMap::from([(device.id.clone(), device_command(on_command(), &["flow"]))]);
 
         let dispatches = authorize_dispatches(&snapshot_with_device(device), dispatch_map);
 
@@ -1121,7 +1219,7 @@ mod tests {
     fn authorize_dispatches_skips_a_device_without_writable_properties() {
         let device = controlled_device("authorize_readonly_device", Some(STUB_CONTROLLER_ID));
         let properties = HashMap::from([("unknown".to_string(), resolved_property_command(Value::Boolean(true)))]);
-        let dispatch_map = HashMap::from([(device.id.clone(), device_command(properties))]);
+        let dispatch_map = HashMap::from([(device.id.clone(), device_command(properties, &["flow"]))]);
 
         let dispatches = authorize_dispatches(&snapshot_with_device(device), dispatch_map);
 
@@ -1135,7 +1233,7 @@ mod tests {
         #[case] controller_id: Option<&'static str>,
     ) {
         let device = controlled_device("authorize_uncontrolled_device", controller_id);
-        let dispatch_map = HashMap::from([(device.id.clone(), device_command(on_command()))]);
+        let dispatch_map = HashMap::from([(device.id.clone(), device_command(on_command(), &["flow"]))]);
 
         let dispatches = authorize_dispatches(&snapshot_with_device(device), dispatch_map);
 
@@ -1163,12 +1261,14 @@ mod tests {
         let mut device = DeviceBuilder::new(device_id).build();
         device.controller_id = Some(controller_id);
 
+        let flow_ids = property_flow_ids(&properties, &["flow"]);
         let dispatch = DeviceDispatch {
             zone_id: None,
             group_id: group_id.map(str::to_string),
             device: Arc::new(device),
             controller: Arc::new(StubController(controller_id)),
             properties,
+            flow_ids,
         };
         (device_id.to_string(), dispatch)
     }
@@ -1240,13 +1340,19 @@ mod tests {
         snapshot_with_zones(vec![zone("downstairs", device_ids, &[], Some("zone-grouped-light"))])
     }
 
+    // The flow 'flow' switched on every device
+    fn on_origins(device_ids: &[&str]) -> Origins {
+        let flow_ids = BTreeMap::from([("on".to_string(), vec!["flow".to_string()])]);
+        device_ids.iter().map(|device_id| (device_id.to_string(), flow_ids.clone())).collect()
+    }
+
     // The order of the commands is not defined, so they are described and sorted
-    fn describe_commands(commands: &[(Arc<dyn Controller>, Command)]) -> Vec<String> {
+    fn describe_commands(commands: &[(Arc<dyn Controller>, Command, Origins)]) -> Vec<String> {
         let describe_devices =
             |devices: &[Arc<Device>]| devices.iter().map(|device| device.id.as_str()).collect::<Vec<_>>().join(", ");
         let mut descriptions: Vec<String> = commands
             .iter()
-            .map(|(_, command)| match command {
+            .map(|(_, command, _)| match command {
                 Command::ControlDevice { device, .. } => format!("device {}", device.id),
                 Command::ControlGroup { group, devices, .. } => {
                     format!("group {}: {}", group.id, describe_devices(devices))
@@ -1268,12 +1374,13 @@ mod tests {
         let commands = controller_commands(&snapshot, dispatches);
 
         assert_eq!(describe_commands(&commands), ["group room: device2_id, device_id"]);
-        let (controller, Command::ControlGroup { group, property, .. }) = &commands[0] else {
+        let (controller, Command::ControlGroup { group, property, .. }, origins) = &commands[0] else {
             panic!("expected a group command");
         };
         assert_eq!(controller.id(), "hue");
         assert_eq!(group.external_id.as_deref(), Some("grouped-light"));
         assert_eq!(**property, on_command());
+        assert_eq!(*origins, on_origins(&[DEVICE_ID, DEVICE2_ID]));
     }
 
     #[test]
@@ -1283,6 +1390,18 @@ mod tests {
         let commands = controller_commands(&snapshot_with_group(&[DEVICE_ID, DEVICE2_ID]), dispatches);
 
         assert_eq!(describe_commands(&commands), ["device device2_id", "device device_id"]);
+    }
+
+    #[test]
+    fn controller_commands_sends_the_origins_of_a_device_command() {
+        let dispatches = HashMap::from([device_dispatch(DEVICE_ID)]);
+
+        let commands = controller_commands(&StoreSnapshot::default(), dispatches);
+
+        let (_, Command::ControlDevice { .. }, origins) = &commands[0] else {
+            panic!("expected a device command");
+        };
+        assert_eq!(*origins, on_origins(&[DEVICE_ID]));
     }
 
     #[test]
@@ -1462,12 +1581,13 @@ mod tests {
         let commands = controller_commands(&snapshot, dispatches);
 
         assert_eq!(describe_commands(&commands), ["zone downstairs: device2_id, device_id"]);
-        let (controller, Command::ControlZone { zone, property, .. }) = &commands[0] else {
+        let (controller, Command::ControlZone { zone, property, .. }, origins) = &commands[0] else {
             panic!("expected a zone command");
         };
         assert_eq!(controller.id(), "hue");
         assert_eq!(zone.external_id.as_deref(), Some("zone-grouped-light"));
         assert_eq!(**property, on_command());
+        assert_eq!(*origins, on_origins(&[DEVICE_ID, DEVICE2_ID]));
     }
 
     #[test]
