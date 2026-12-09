@@ -1,5 +1,5 @@
 use crate::database::{Database, DatabaseError};
-use crate::domain::DispatchId;
+use crate::domain::{DispatchId, InitiatedBy};
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, params};
 use std::collections::BTreeMap;
@@ -16,7 +16,19 @@ type FlowId = String;
 pub type Origins = BTreeMap<DeviceId, BTreeMap<PropertyId, Vec<FlowId>>>;
 
 pub enum EventLogMessage {
-    Dispatched { id: DispatchId, at: DateTime<Utc>, origins: Origins },
+    Dispatched {
+        id: DispatchId,
+        at: DateTime<Utc>,
+        origins: Origins,
+    },
+    PropertyChanged {
+        at: DateTime<Utc>,
+        device_id: DeviceId,
+        property_id: PropertyId,
+        old_value: Option<String>,
+        new_value: String,
+        initiated_by: InitiatedBy,
+    },
 }
 
 pub type EventLogSender = mpsc::Sender<EventLogMessage>;
@@ -49,6 +61,19 @@ fn write(conn: &mut Connection, message: EventLogMessage) -> Result<(), EventLog
             conn.execute(
                 "INSERT INTO dispatches (id, at, origins) VALUES (?1, ?2, ?3)",
                 params![id.to_string(), at.to_rfc3339(), serde_json::to_string(&origins)?],
+            )
+            .map_err(DatabaseError::from)?;
+        }
+        EventLogMessage::PropertyChanged { at, device_id, property_id, old_value, new_value, initiated_by } => {
+            let (initiated_by, dispatch_id) = match initiated_by {
+                InitiatedBy::Hearth(dispatch_id) => ("hearth", Some(dispatch_id.to_string())),
+                InitiatedBy::External => ("external", None),
+                InitiatedBy::Device => ("device", None),
+            };
+            conn.execute(
+                "INSERT INTO events (at, kind, device_id, property_id, old_value, new_value, initiated_by, dispatch_id)
+                 VALUES (?1, 'property_changed', ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![at.to_rfc3339(), device_id, property_id, old_value, new_value, initiated_by, dispatch_id],
             )
             .map_err(DatabaseError::from)?;
         }
@@ -90,7 +115,48 @@ pub const MIGRATIONS: &[&str] = &[
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
+    use rstest::rstest;
     use std::path::Path;
+
+    type EventRow = (String, String, String, String, Option<String>, String, String, Option<String>);
+
+    fn property_changed(initiated_by: InitiatedBy) -> EventLogMessage {
+        EventLogMessage::PropertyChanged {
+            at: DateTime::parse_from_rfc3339("2026-01-02T03:04:05Z").unwrap().to_utc(),
+            device_id: "device_id".to_string(),
+            property_id: "on".to_string(),
+            old_value: Some("false".to_string()),
+            new_value: "true".to_string(),
+            initiated_by,
+        }
+    }
+
+    async fn write_and_read_event(message: EventLogMessage) -> EventRow {
+        let database = Database::open(Path::new(":memory:"), MIGRATIONS).unwrap();
+        database
+            .call(move |conn| {
+                write(conn, message)?;
+                conn.query_row(
+                    "SELECT at, kind, device_id, property_id, old_value, new_value, initiated_by, dispatch_id FROM events",
+                    [],
+                    |row| {
+                        Ok((
+                            row.get(0)?,
+                            row.get(1)?,
+                            row.get(2)?,
+                            row.get(3)?,
+                            row.get(4)?,
+                            row.get(5)?,
+                            row.get(6)?,
+                            row.get(7)?,
+                        ))
+                    },
+                )
+                .map_err(|e| EventLogError::Database(e.into()))
+            })
+            .await
+            .unwrap()
+    }
 
     #[tokio::test]
     async fn write_inserts_a_dispatch() {
@@ -137,5 +203,39 @@ mod tests {
             .await;
 
         assert!(matches!(result, Err(EventLogError::Database(_))));
+    }
+
+    #[tokio::test]
+    async fn write_inserts_a_property_change_with_its_dispatch() {
+        let dispatch_id = DispatchId::new();
+
+        let row = write_and_read_event(property_changed(InitiatedBy::Hearth(dispatch_id))).await;
+
+        assert_eq!(
+            row,
+            (
+                "2026-01-02T03:04:05+00:00".to_string(),
+                "property_changed".to_string(),
+                "device_id".to_string(),
+                "on".to_string(),
+                Some("false".to_string()),
+                "true".to_string(),
+                "hearth".to_string(),
+                Some(dispatch_id.to_string()),
+            )
+        );
+    }
+
+    #[rstest]
+    #[case::external(InitiatedBy::External, "external")]
+    #[case::device(InitiatedBy::Device, "device")]
+    #[tokio::test]
+    async fn write_inserts_a_property_change_without_a_dispatch(
+        #[case] initiated_by: InitiatedBy,
+        #[case] expected: &str,
+    ) {
+        let (.., initiated_by, dispatch_id) = write_and_read_event(property_changed(initiated_by)).await;
+
+        assert_eq!((initiated_by.as_str(), dispatch_id), (expected, None));
     }
 }

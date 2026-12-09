@@ -2,8 +2,11 @@ use crate::domain::property::{
     BooleanProperty, ColorProperty, DateTimeProperty, EnumProperty, NumberProperty, Property, PropertyLocator,
 };
 use crate::domain::{Device, Event, Group, GroupChanged, InitiatedBy, Owner, Zone, ZoneChanged};
+use crate::event_log;
+use crate::event_log::{EventLogMessage, EventLogSender};
 use crate::metrics::{Metric, ResultOutcomeLabel};
 use crate::property_changed_reducer::reduce_property_changed_event;
+use chrono::Utc;
 use metrics::{counter, gauge};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -57,6 +60,7 @@ pub struct Store {
     notifier_rx: WatchReceiver<StoreSnapshot>,
     reactive_tx: Sender<ReactiveUpdate>,
     updates_tx: broadcast::Sender<DeviceUpdate>,
+    event_log: EventLogSender,
 }
 
 /// Capacity of the reactive update channel, see `ReactiveUpdate`.
@@ -74,7 +78,12 @@ const REACTIVE_CHANNEL_CAPACITY: usize = 32;
 const UPDATES_CHANNEL_CAPACITY: usize = 64;
 
 impl Store {
-    pub fn new(rx: Receiver<Event>, groups: Vec<Group>, zones: Vec<Zone>) -> (Self, Receiver<ReactiveUpdate>) {
+    pub fn new(
+        rx: Receiver<Event>,
+        groups: Vec<Group>,
+        zones: Vec<Zone>,
+        event_log: EventLogSender,
+    ) -> (Self, Receiver<ReactiveUpdate>) {
         let devices = HashMap::new();
         let groups: GroupMap = groups.into_iter().map(|group| (group.id.clone(), Arc::new(group))).collect();
         let zones: ZoneMap = zones.into_iter().map(|zone| (zone.id.clone(), Arc::new(zone))).collect();
@@ -87,7 +96,7 @@ impl Store {
         let (reactive_tx, reactive_rx) = mpsc::channel::<ReactiveUpdate>(REACTIVE_CHANNEL_CAPACITY);
 
         let (updates_tx, _) = broadcast::channel::<DeviceUpdate>(UPDATES_CHANNEL_CAPACITY);
-        let store = Store { devices, groups, zones, rx, notifier_tx, notifier_rx, reactive_tx, updates_tx };
+        let store = Store { devices, groups, zones, rx, notifier_tx, notifier_rx, reactive_tx, updates_tx, event_log };
         // Returning the receiver makes is impossible to forget to wire it
         (store, reactive_rx)
     }
@@ -104,7 +113,12 @@ impl Store {
     pub async fn listen(&mut self) {
         while let Some(event) = self.rx.recv().await {
             let devices_discovered = matches!(event, Event::DiscoveredDevices(_));
+            // The previous snapshot still holds the devices as they were before this event
+            let previous_devices = Arc::clone(&self.notifier_rx.borrow().devices);
             let changed = self.apply_event(event);
+            if let Some(change) = &changed {
+                self.log_property_change(&previous_devices, change);
+            }
             let snapshot = StoreSnapshot {
                 devices: Arc::new(self.devices.clone()),
                 groups: Arc::new(self.groups.clone()),
@@ -398,6 +412,19 @@ impl Store {
             }
         }
     }
+
+    fn log_property_change(&self, previous_devices: &DeviceMap, change: &PropertyChange) {
+        let Some(property) = changed_property(&self.devices, change) else { return };
+        let message = EventLogMessage::PropertyChanged {
+            at: property.changed_at().unwrap_or_else(Utc::now),
+            device_id: change.device_id.clone(),
+            property_id: change.property_id.clone(),
+            old_value: changed_property(previous_devices, change).map(|property| property.value_string()),
+            new_value: property.value_string(),
+            initiated_by: change.initiated_by,
+        };
+        event_log::send(&self.event_log, message);
+    }
 }
 
 // Resolves a PropertyLocator (by name, or by the controller-owned external_id of the resource it
@@ -408,6 +435,11 @@ fn resolve_property_id<T: 'static + Property>(
     locator: &PropertyLocator,
 ) -> Option<String> {
     devices.get(device_id)?.resolve_property::<T>(locator).map(|property| property.name().to_string())
+}
+
+fn changed_property<'a>(devices: &'a DeviceMap, change: &PropertyChange) -> Option<&'a dyn Property> {
+    let device = devices.get(&change.device_id)?;
+    device.properties.get(&change.property_id).map(|property| property.as_ref())
 }
 
 #[cfg(test)]
@@ -440,6 +472,11 @@ mod tests {
         Group { owner: Owner::Hearth, ..group(id, name, device_ids) }
     }
 
+    // The receiver is dropped, the store doesn't depend on the event log
+    fn event_log() -> EventLogSender {
+        channel(1).0
+    }
+
     fn start_store() -> (Sender<Event>, Receiver<ReactiveUpdate>) {
         start_store_with_groups(vec![])
     }
@@ -454,7 +491,7 @@ mod tests {
 
     fn start_store_with(groups: Vec<Group>, zones: Vec<Zone>) -> (Sender<Event>, Receiver<ReactiveUpdate>) {
         let (tx, rx) = channel::<Event>(8);
-        let (mut store, reactive_rx) = Store::new(rx, groups, zones);
+        let (mut store, reactive_rx) = Store::new(rx, groups, zones, event_log());
         tokio::spawn(async move {
             store.listen().await;
         });
@@ -469,6 +506,7 @@ mod tests {
             rx,
             vec![hearth_group("first", "First", &["a"]), hearth_group("second", "Second", &["b", "c"])],
             vec![],
+            event_log(),
         );
 
         let snapshot = store.notifier().borrow().clone();
@@ -483,7 +521,7 @@ mod tests {
     fn new_store_without_initial_groups_starts_empty() {
         let (_tx, rx) = channel::<Event>(8);
 
-        let (store, _reactive_rx) = Store::new(rx, vec![], vec![]);
+        let (store, _reactive_rx) = Store::new(rx, vec![], vec![], event_log());
 
         assert!(store.notifier().borrow().groups.is_empty());
     }
@@ -702,6 +740,7 @@ mod tests {
             rx,
             vec![],
             vec![hearth_zone("first", "First", &["a"]), hearth_zone("second", "Second", &["b", "c"])],
+            event_log(),
         );
 
         let snapshot = store.notifier().borrow().clone();
@@ -716,7 +755,7 @@ mod tests {
     fn new_store_without_initial_zones_starts_empty() {
         let (_tx, rx) = channel::<Event>(8);
 
-        let (store, _reactive_rx) = Store::new(rx, vec![], vec![]);
+        let (store, _reactive_rx) = Store::new(rx, vec![], vec![], event_log());
 
         assert!(store.notifier().borrow().zones.is_empty());
     }
@@ -1422,7 +1461,7 @@ mod tests {
     async fn property_change_is_persisted_in_the_store() {
         let dispatch_id = DispatchId::new();
         let (tx, rx) = channel::<Event>(8);
-        let (mut store, _reactive_rx) = Store::new(rx, vec![], vec![]);
+        let (mut store, _reactive_rx) = Store::new(rx, vec![], vec![], event_log());
         let mut notifier = store.notifier();
 
         tokio::spawn(async move {
@@ -1457,13 +1496,86 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn property_change_is_sent_to_the_event_log() {
+        let dispatch_id = DispatchId::new();
+        let (tx, rx) = channel::<Event>(8);
+        let (event_log, mut event_log_rx) = channel::<EventLogMessage>(8);
+        let (mut store, _reactive_rx) = Store::new(rx, vec![], vec![], event_log);
+
+        tokio::spawn(async move {
+            store.listen().await;
+        });
+
+        let device = DeviceBuilder::new("device").with_boolean_property("on", false).build();
+        tx.send(Event::DiscoveredDevices(vec![device])).await.unwrap();
+        tx.send(Event::BooleanPropertyChanged {
+            device_id: "device".to_string(),
+            property_id: PropertyLocator::Name("on".to_string()),
+            value: true,
+            initiated_by: InitiatedBy::Hearth(dispatch_id),
+            at: at(),
+            device_reached: true,
+        })
+        .await
+        .unwrap();
+
+        let Some(EventLogMessage::PropertyChanged {
+            at: changed_at,
+            device_id,
+            property_id,
+            old_value,
+            new_value,
+            initiated_by,
+        }) = event_log_rx.recv().await
+        else {
+            panic!("expected a property change");
+        };
+        assert_eq!(changed_at, at());
+        assert_eq!(device_id, "device");
+        assert_eq!(property_id, "on");
+        assert_eq!(old_value.as_deref(), Some("false"));
+        assert_eq!(new_value, "true");
+        assert_eq!(initiated_by, InitiatedBy::Hearth(dispatch_id));
+    }
+
+    #[tokio::test]
+    async fn unchanged_property_is_not_sent_to_the_event_log() {
+        let (tx, rx) = channel::<Event>(8);
+        let (event_log, mut event_log_rx) = channel::<EventLogMessage>(8);
+        let (mut store, _reactive_rx) = Store::new(rx, vec![], vec![], event_log);
+        let mut notifier = store.notifier();
+
+        tokio::spawn(async move {
+            store.listen().await;
+        });
+
+        let device = DeviceBuilder::new("device").with_boolean_property("on", false).build();
+        tx.send(Event::DiscoveredDevices(vec![device])).await.unwrap();
+        notifier.changed().await.unwrap();
+        tx.send(Event::BooleanPropertyChanged {
+            device_id: "device".to_string(),
+            property_id: PropertyLocator::Name("on".to_string()),
+            value: false,
+            initiated_by: InitiatedBy::External,
+            at: at(),
+            device_reached: true,
+        })
+        .await
+        .unwrap();
+        notifier.changed().await.unwrap();
+
+        // The store sends to the event log before it publishes the snapshot
+        assert!(event_log_rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
     async fn reactive_updates_are_never_merged_even_under_back_to_back_events() {
         let dispatch_id = DispatchId::new();
         // Regression test: every event must produce its own reactive update, in
         // order, with no merging/dropping - even when several events are sent
         // before the store has a chance to process the first one.
         let (tx, rx) = channel::<Event>(8);
-        let (mut store, mut reactive_rx) = Store::new(rx, vec![], vec![]);
+        let (mut store, mut reactive_rx) = Store::new(rx, vec![], vec![], event_log());
 
         tokio::spawn(async move {
             store.listen().await;
@@ -1525,7 +1637,7 @@ mod tests {
     async fn reactive_update_reports_no_change_when_the_event_is_rejected() {
         let dispatch_id = DispatchId::new();
         let (tx, rx) = channel::<Event>(8);
-        let (mut store, mut reactive_rx) = Store::new(rx, vec![], vec![]);
+        let (mut store, mut reactive_rx) = Store::new(rx, vec![], vec![], event_log());
 
         tokio::spawn(async move {
             store.listen().await;
@@ -1556,7 +1668,7 @@ mod tests {
         // no update is ever dropped or merged, and order is preserved.
         let num_events = REACTIVE_CHANNEL_CAPACITY * 2;
         let (tx, rx) = channel::<Event>(num_events + 8);
-        let (mut store, mut reactive_rx) = Store::new(rx, vec![], vec![]);
+        let (mut store, mut reactive_rx) = Store::new(rx, vec![], vec![], event_log());
 
         tokio::spawn(async move {
             store.listen().await;
@@ -1598,7 +1710,7 @@ mod tests {
     /// Starts a store with a client subscribed to its device updates
     fn start_store_with_client() -> (Sender<Event>, Receiver<ReactiveUpdate>, broadcast::Receiver<DeviceUpdate>) {
         let (tx, rx) = channel::<Event>(8);
-        let (mut store, reactive_rx) = Store::new(rx, vec![], vec![]);
+        let (mut store, reactive_rx) = Store::new(rx, vec![], vec![], event_log());
         let updates_rx = store.updates();
         tokio::spawn(async move {
             store.listen().await;
@@ -1702,7 +1814,7 @@ mod tests {
     async fn device_update_is_sent_after_the_snapshot_is_published() {
         // A client that reads the snapshot after receiving an update must see that update in it
         let (tx, rx) = channel::<Event>(8);
-        let (mut store, _reactive_rx) = Store::new(rx, vec![], vec![]);
+        let (mut store, _reactive_rx) = Store::new(rx, vec![], vec![], event_log());
         let notifier = store.notifier();
         let mut updates_rx = store.updates();
         tokio::spawn(async move {
@@ -1730,7 +1842,7 @@ mod tests {
     async fn slow_client_does_not_block_the_store() {
         let num_events = UPDATES_CHANNEL_CAPACITY * 2;
         let (tx, rx) = channel::<Event>(num_events + 8);
-        let (mut store, mut reactive_rx) = Store::new(rx, vec![], vec![]);
+        let (mut store, mut reactive_rx) = Store::new(rx, vec![], vec![], event_log());
         // Never read until all events are processed
         let mut updates_rx = store.updates();
         tokio::spawn(async move {

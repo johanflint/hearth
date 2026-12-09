@@ -132,7 +132,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let groups = group_repository.list().await?.into_iter().map(Group::from).collect();
     let zone_repository = Arc::new(ZoneRepository::new(database.clone()));
     let zones = zone_repository.list().await?.into_iter().map(Zone::from).collect();
-    let (mut store, store_reactive_rx) = Store::new(rx, groups, zones);
+    let (mut store, store_reactive_rx) = Store::new(rx, groups, zones, event_log.clone());
 
     let mdns_browser = mdns_browser.as_ref();
     let integrations = enabled_only(integrations(config.clone(), store.notifier(), mdns_browser, mqtt_service)?);
