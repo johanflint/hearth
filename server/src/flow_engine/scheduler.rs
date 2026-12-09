@@ -1,6 +1,6 @@
 use crate::execute_flows::{FlowRunEnvironment, execute_flow, execute_flows};
-use crate::flow_engine::VersionedFlow;
 use crate::flow_engine::flow::{Flow, SleepMode};
+use crate::flow_engine::{FlowTrigger, VersionedFlow};
 use crate::flow_registry::FlowRegistry;
 use crate::preset_registry::PresetRegistry;
 use crate::store::StoreSnapshot;
@@ -167,7 +167,7 @@ pub async fn scheduler(
                             vec![entry.flow.clone()],
                             snapshot,
                             preset_registry_clone.clone(),
-                            None,
+                            FlowTrigger::Schedule,
                             tx_clone.clone(),
                             &environment_clone,
                         )

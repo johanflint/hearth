@@ -3,7 +3,7 @@ use crate::claim_registry::ClaimOrigin;
 use crate::domain::InitiatedBy;
 use crate::domain::property::{BooleanProperty, PropertyType};
 use crate::execute_flows::{FlowRunEnvironment, execute_flows};
-use crate::flow_engine::VersionedFlow;
+use crate::flow_engine::{FlowTrigger, VersionedFlow};
 use crate::flow_registry::FlowRegistry;
 use crate::preset_registry::PresetRegistry;
 use crate::scheduler::SchedulerCommand;
@@ -30,7 +30,7 @@ pub async fn store_listener(
             flows,
             update.snapshot,
             preset_registry.clone(),
-            update.changed,
+            FlowTrigger::StoreChange(update.changed),
             scheduler_tx.clone(),
             &environment,
         )

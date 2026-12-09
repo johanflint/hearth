@@ -6,10 +6,10 @@ use crate::domain::{
 use crate::event_log::{EventLogMessage, EventLogSender, Origins};
 use crate::flow_engine::flow::Flow;
 use crate::flow_engine::property_command::ResolvedPropertyCommand;
-use crate::flow_engine::{CommandMap, Context, FlowEngineError, FlowExecutionReport};
+use crate::flow_engine::{CommandMap, Context, FlowEngineError, FlowExecutionReport, FlowTrigger};
 use crate::preset_registry::PresetRegistry;
 use crate::scheduler::SchedulerCommand;
-use crate::store::{PropertyChange, StoreSnapshot};
+use crate::store::StoreSnapshot;
 use crate::{claim_registry, event_log, flow_engine};
 use chrono::Utc;
 use chrono_tz::Tz;
@@ -72,8 +72,10 @@ pub async fn execute_flow(
         .preset_registry(preset_registry) // Passing the Arc to avoid expensive copies
         .location(environment.geo_location.clone())
         .build();
-    let result = flow_engine::execute(flow.clone(), Some(node_id), &context, tx).await;
-    let Some(report) = report_run(&environment.flow_run_reporter, flow, result) else {
+    let result = flow_engine::execute(flow.clone(), Some(node_id.clone()), &context, tx).await;
+    let trigger = FlowTrigger::Wake { node_id };
+    let Some(report) = report_run(&environment.flow_run_reporter, &environment.event_log, &trigger, flow, result)
+    else {
         // No successful runs
         return;
     };
@@ -87,19 +89,19 @@ pub async fn execute_flows(
     flows: Vec<Arc<Flow>>,
     snapshot: StoreSnapshot,
     preset_registry: Arc<PresetRegistry>,
-    changed: Option<PropertyChange>,
+    trigger: FlowTrigger,
     tx: Sender<SchedulerCommand>,
     environment: &FlowRunEnvironment,
 ) {
     let context = Context::builder(environment.timezone)
         .snapshot(snapshot.clone())
         .preset_registry(preset_registry)
-        .changed(changed)
+        .changed(trigger.changed().cloned())
         .location(environment.geo_location.clone())
         .build();
     let results = FuturesUnordered::from_iter(flows.into_iter().map(|flow| async {
         let result = flow_engine::execute(flow.clone(), None, &context, tx.clone()).await;
-        report_run(&environment.flow_run_reporter, flow, result)
+        report_run(&environment.flow_run_reporter, &environment.event_log, &trigger, flow, result)
     }))
     .collect::<Vec<_>>()
     .await;
@@ -110,6 +112,8 @@ pub async fn execute_flows(
 
 fn report_run(
     reporter: &FlowRunReporter,
+    event_log: &EventLogSender,
+    trigger: &FlowTrigger,
     flow: Arc<Flow>,
     result: Result<FlowExecutionReport, FlowEngineError>,
 ) -> Option<(Arc<Flow>, FlowExecutionReport)> {
@@ -119,6 +123,13 @@ fn report_run(
             Some((flow, report))
         }
         Err(error) => {
+            let message = EventLogMessage::FlowFailed {
+                at: Utc::now(),
+                flow_id: flow.id().to_string(),
+                trigger: trigger.clone(),
+                detail: error.to_string(),
+            };
+            event_log::send(event_log, message);
             reporter.failed(flow.id(), error);
             None
         }
@@ -1032,19 +1043,28 @@ mod tests {
     #[test]
     fn report_run_reports_a_success_and_returns_the_report() {
         let (reporter, mut rx) = reporter();
+        let (event_log, mut event_log_rx) = mpsc::channel(4);
 
-        let result = report_run(&reporter, create_flow("flow"), Ok(FlowExecutionReport::empty()));
+        let result = report_run(
+            &reporter,
+            &event_log,
+            &FlowTrigger::Schedule,
+            create_flow("flow"),
+            Ok(FlowExecutionReport::empty()),
+        );
 
         assert_eq!(result.unwrap().0.id(), "flow");
         assert!(matches!(rx.try_recv().unwrap(), FlowRun::Succeeded { flow_id } if flow_id == "flow"));
+        assert!(event_log_rx.try_recv().is_err());
     }
 
     #[test]
     fn report_run_reports_a_failure_and_returns_nothing() {
         let (reporter, mut rx) = reporter();
+        let (event_log, _event_log_rx) = mpsc::channel(4);
         let error = FlowEngineError::MissingProvidedStartNode("node".to_string());
 
-        let result = report_run(&reporter, create_flow("flow"), Err(error));
+        let result = report_run(&reporter, &event_log, &FlowTrigger::Schedule, create_flow("flow"), Err(error));
 
         assert!(result.is_none());
         assert!(matches!(
@@ -1052,6 +1072,24 @@ mod tests {
             FlowRun::Failed { flow_id, error: FlowEngineError::MissingProvidedStartNode(node) }
                 if flow_id == "flow" && node == "node"
         ));
+    }
+
+    #[test]
+    fn report_run_sends_a_failure_with_its_trigger_to_the_event_log() {
+        let (reporter, _rx) = reporter();
+        let (event_log, mut event_log_rx) = mpsc::channel(4);
+        let trigger = FlowTrigger::Wake { node_id: "sleep".to_string() };
+        let error = FlowEngineError::MissingProvidedStartNode("node".to_string());
+        let detail = error.to_string();
+
+        report_run(&reporter, &event_log, &trigger, create_flow("flow"), Err(error));
+
+        let Ok(EventLogMessage::FlowFailed { flow_id, trigger: sent_trigger, detail: sent_detail, .. }) =
+            event_log_rx.try_recv()
+        else {
+            panic!("expected a failed flow")
+        };
+        assert_eq!((flow_id.as_str(), sent_trigger, sent_detail), ("flow", trigger, detail));
     }
 
     #[test]
