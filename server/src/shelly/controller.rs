@@ -1,5 +1,5 @@
 use crate::domain::property::{BooleanProperty, Property, PropertyType};
-use crate::domain::{Command, Controller, Device, DeviceType, DispatchId, Value};
+use crate::domain::{Command, CommandFailure, Controller, Device, DeviceType, DispatchId, FailureReason, Value};
 use crate::flow_engine::property_command::ResolvedPropertyCommand;
 use crate::metrics::Metric;
 use crate::shelly::device_address::DeviceAddress;
@@ -31,15 +31,17 @@ impl Controller for ShellyController {
     }
 
     #[instrument(skip_all)]
-    async fn execute(&self, dispatch_id: DispatchId, command: Command) {
+    async fn execute(&self, dispatch_id: DispatchId, command: Command) -> Result<(), Vec<CommandFailure>> {
         match command {
             Command::ControlDevice { device, property } => {
                 if device.r#type == DeviceType::Switch {
                     self.control_device_switch(device, property, dispatch_id).await
+                } else {
+                    Ok(())
                 }
             }
-            Command::ControlGroup { .. } => {} // Doesn't exist for Shelly's
-            Command::ControlZone { .. } => {}  // Doesn't exist for Shelly's
+            Command::ControlGroup { .. } => Ok(()), // Doesn't exist for Shelly's
+            Command::ControlZone { .. } => Ok(()),  // Doesn't exist for Shelly's
         }
     }
 }
@@ -54,12 +56,13 @@ impl ShellyController {
         device: Arc<Device>,
         property: Arc<HashMap<String, ResolvedPropertyCommand>>,
         dispatch_id: DispatchId,
-    ) {
+    ) -> Result<(), Vec<CommandFailure>> {
         let Some(probed_device) = self.probed_rx.borrow().get(&device.id).cloned() else {
             warn!(device_id = device.id, "⚠️ Device is not found");
-            return;
+            return Ok(());
         };
 
+        let mut failures = Vec::new();
         for (name, command) in property.iter() {
             let Value::Boolean(on) = command.value else {
                 continue;
@@ -80,11 +83,20 @@ impl ShellyController {
             };
 
             self.pending_writes.record(dispatch_id, &device.id, switch_id, on, Instant::now());
-            self.send_request(&device, &probed_device.address, switch_id, on).await;
+            if let Err(failure) = self.send_request(&device, &probed_device.address, switch_id, on).await {
+                failures.push(failure);
+            }
         }
+        if failures.is_empty() { Ok(()) } else { Err(failures) }
     }
 
-    async fn send_request(&self, device: &Device, address: &DeviceAddress, switch_id: u32, on: bool) {
+    async fn send_request(
+        &self,
+        device: &Device,
+        address: &DeviceAddress,
+        switch_id: u32,
+        on: bool,
+    ) -> Result<(), CommandFailure> {
         let on_text = if on { "on" } else { "off" };
         info!(device_id = device.id, "🟢 Turn {} switch '{}'", on_text, device.name);
 
@@ -100,7 +112,11 @@ impl ShellyController {
             Err(e) => {
                 counter_command_dispatches("failure", "n/a".to_string());
                 warn!(device_id = device.id, "⚠️ Unable to control the switch: {:?}", e);
-                return;
+                return Err(CommandFailure {
+                    device_id: device.id.clone(),
+                    reason: if e.is_timeout() { FailureReason::Timeout } else { FailureReason::Unreachable },
+                    detail: e.to_string(),
+                });
             }
         };
 
@@ -108,11 +124,16 @@ impl ShellyController {
         let body = response.text().await.unwrap_or_default();
         if status.is_success() {
             counter_command_dispatches("success", "n/a".to_string());
-            return;
+            return Ok(());
         }
 
         counter_command_dispatches("failure", status.as_u16().to_string());
         warn!(device_id = device.id, status_code = %status, "⚠️ Unable to control the switch, request failed: {:?}", body);
+        Err(CommandFailure {
+            device_id: device.id.clone(),
+            reason: FailureReason::Rejected,
+            detail: format!("{status}: {body}"),
+        })
     }
 }
 
@@ -142,9 +163,12 @@ mod tests {
         let mock = switch_set_mock(&mut server, Matcher::Json(json!({"id": 0, "on": true})), 1).await;
         let controller = controller(&server, 0);
 
-        controller.execute(DispatchId::new(), control_device(switch_device(0), "switch0", Value::Boolean(true))).await;
+        let result = controller
+            .execute(DispatchId::new(), control_device(switch_device(0), "switch0", Value::Boolean(true)))
+            .await;
 
         mock.assert_async().await;
+        assert_eq!(result, Ok(()));
     }
 
     #[tokio::test]
@@ -153,7 +177,10 @@ mod tests {
         let mock = switch_set_mock(&mut server, Matcher::Json(json!({"id": 0, "on": false})), 1).await;
         let controller = controller(&server, 0);
 
-        controller.execute(DispatchId::new(), control_device(switch_device(0), "switch0", Value::Boolean(false))).await;
+        let result = controller
+            .execute(DispatchId::new(), control_device(switch_device(0), "switch0", Value::Boolean(false)))
+            .await;
+        assert_eq!(result, Ok(()));
 
         mock.assert_async().await;
     }
@@ -164,26 +191,36 @@ mod tests {
         let mock = switch_set_mock(&mut server, Matcher::Json(json!({"id": 1, "on": true})), 1).await;
         let controller = controller(&server, 1);
 
-        controller.execute(DispatchId::new(), control_device(switch_device(1), "switch1", Value::Boolean(true))).await;
+        let result = controller
+            .execute(DispatchId::new(), control_device(switch_device(1), "switch1", Value::Boolean(true)))
+            .await;
+        assert_eq!(result, Ok(()));
 
         mock.assert_async().await;
     }
 
     #[tokio::test]
-    async fn execute_survives_a_failing_request() {
+    async fn execute_returns_a_failure_for_a_failing_request() {
+        let body = r#"{"code":-103,"message":"Invalid argument 'id'!"}"#;
         let mut server = mockito::Server::new_async().await;
-        let mock = server
-            .mock("POST", "/rpc/Switch.Set")
-            .with_status(500)
-            .with_body(r#"{"code":-103,"message":"Invalid argument 'id'!"}"#)
-            .expect(1)
-            .create_async()
-            .await;
+        let mock =
+            server.mock("POST", "/rpc/Switch.Set").with_status(500).with_body(body).expect(1).create_async().await;
         let controller = controller(&server, 0);
+        let device = switch_device(0);
+        let device_id = device.id.clone();
 
-        controller.execute(DispatchId::new(), control_device(switch_device(0), "switch0", Value::Boolean(true))).await;
+        let result =
+            controller.execute(DispatchId::new(), control_device(device, "switch0", Value::Boolean(true))).await;
 
         mock.assert_async().await;
+        assert_eq!(
+            result,
+            Err(vec![CommandFailure {
+                device_id,
+                reason: FailureReason::Rejected,
+                detail: format!("500 Internal Server Error: {body}"),
+            }])
+        );
     }
 
     #[tokio::test]
@@ -196,7 +233,10 @@ mod tests {
             Arc::new(PendingWrites::default()),
         );
 
-        controller.execute(DispatchId::new(), control_device(switch_device(0), "switch0", Value::Boolean(true))).await;
+        let result = controller
+            .execute(DispatchId::new(), control_device(switch_device(0), "switch0", Value::Boolean(true)))
+            .await;
+        assert_eq!(result, Ok(()));
 
         mock.assert_async().await;
     }
@@ -209,7 +249,10 @@ mod tests {
         let mut device = Arc::unwrap_or_clone(switch_device(0));
         device.r#type = DeviceType::Light;
 
-        controller.execute(DispatchId::new(), control_device(Arc::new(device), "switch0", Value::Boolean(true))).await;
+        let result = controller
+            .execute(DispatchId::new(), control_device(Arc::new(device), "switch0", Value::Boolean(true)))
+            .await;
+        assert_eq!(result, Ok(()));
 
         mock.assert_async().await;
     }
@@ -220,7 +263,10 @@ mod tests {
         let mock = switch_set_mock(&mut server, Matcher::Any, 0).await;
         let controller = controller(&server, 0);
 
-        controller.execute(DispatchId::new(), control_device(switch_device(0), "unknown", Value::Boolean(true))).await;
+        let result = controller
+            .execute(DispatchId::new(), control_device(switch_device(0), "unknown", Value::Boolean(true)))
+            .await;
+        assert_eq!(result, Ok(()));
 
         mock.assert_async().await;
     }
@@ -231,9 +277,10 @@ mod tests {
         let mock = switch_set_mock(&mut server, Matcher::Any, 0).await;
         let controller = controller(&server, 0);
 
-        controller
+        let result = controller
             .execute(DispatchId::new(), control_device(switch_device(0), "switch0", Value::String("on".to_string())))
             .await;
+        assert_eq!(result, Ok(()));
 
         mock.assert_async().await;
     }
@@ -250,7 +297,10 @@ mod tests {
             Box::new(BooleanProperty::new("switch0".to_string(), PropertyType::On, false, None, false)),
         );
 
-        controller.execute(DispatchId::new(), control_device(Arc::new(device), "switch0", Value::Boolean(true))).await;
+        let result = controller
+            .execute(DispatchId::new(), control_device(Arc::new(device), "switch0", Value::Boolean(true)))
+            .await;
+        assert_eq!(result, Ok(()));
 
         mock.assert_async().await;
     }
@@ -266,7 +316,8 @@ mod tests {
             &[("switch0", Value::Boolean(true)), ("switch1", Value::Boolean(false))],
         );
 
-        controller.execute(DispatchId::new(), command).await;
+        let result = controller.execute(DispatchId::new(), command).await;
+        assert_eq!(result, Ok(()));
 
         switch0.assert_async().await;
         switch1.assert_async().await;
@@ -280,7 +331,8 @@ mod tests {
         let controller = controller_with_switches(&server, &[0, 1]);
         let command = control_switches(switches_device(&[0, 1]), &[("switch1", Value::Boolean(true))]);
 
-        controller.execute(DispatchId::new(), command).await;
+        let result = controller.execute(DispatchId::new(), command).await;
+        assert_eq!(result, Ok(()));
 
         switch0.assert_async().await;
         switch1.assert_async().await;
@@ -293,7 +345,8 @@ mod tests {
         let controller = controller_with_switches(&server, &[1, 3]);
         let command = control_switches(switches_device(&[1, 3]), &[("switch3", Value::Boolean(true))]);
 
-        controller.execute(DispatchId::new(), command).await;
+        let result = controller.execute(DispatchId::new(), command).await;
+        assert_eq!(result, Ok(()));
 
         mock.assert_async().await;
     }
@@ -304,7 +357,10 @@ mod tests {
         switch_set_mock(&mut server, Matcher::Any, 1).await;
         let (controller, pending_writes) = controller_with_pending_writes(&server, &[0]);
 
-        controller.execute(DispatchId::new(), control_device(switch_device(0), "switch0", Value::Boolean(true))).await;
+        let result = controller
+            .execute(DispatchId::new(), control_device(switch_device(0), "switch0", Value::Boolean(true)))
+            .await;
+        assert_eq!(result, Ok(()));
 
         assert!(pending_writes.confirm(PLUS_1_ID, 0, true, Instant::now()).is_some());
     }
@@ -315,7 +371,10 @@ mod tests {
         switch_set_mock(&mut server, Matcher::Any, 1).await;
         let (controller, pending_writes) = controller_with_pending_writes(&server, &[0]);
 
-        controller.execute(DispatchId::new(), control_device(switch_device(0), "switch0", Value::Boolean(false))).await;
+        let result = controller
+            .execute(DispatchId::new(), control_device(switch_device(0), "switch0", Value::Boolean(false)))
+            .await;
+        assert_eq!(result, Ok(()));
 
         assert!(pending_writes.confirm(PLUS_1_ID, 0, true, Instant::now()).is_none());
         assert!(pending_writes.confirm(PLUS_1_ID, 0, false, Instant::now()).is_some());
@@ -331,7 +390,8 @@ mod tests {
             &[("switch0", Value::Boolean(true)), ("switch1", Value::Boolean(false))],
         );
 
-        controller.execute(DispatchId::new(), command).await;
+        let result = controller.execute(DispatchId::new(), command).await;
+        assert_eq!(result, Ok(()));
 
         assert!(pending_writes.confirm(PLUS_1_ID, 0, true, Instant::now()).is_some());
         assert!(pending_writes.confirm(PLUS_1_ID, 1, false, Instant::now()).is_some());
@@ -344,7 +404,8 @@ mod tests {
         let (controller, pending_writes) = controller_with_pending_writes(&server, &[0, 1]);
         let command = control_switches(switches_device(&[0, 1]), &[("switch1", Value::Boolean(true))]);
 
-        controller.execute(DispatchId::new(), command).await;
+        let result = controller.execute(DispatchId::new(), command).await;
+        assert_eq!(result, Ok(()));
 
         assert!(pending_writes.confirm(PLUS_1_ID, 0, true, Instant::now()).is_none());
         assert!(pending_writes.confirm(PLUS_1_ID, 1, true, Instant::now()).is_some());
@@ -359,7 +420,10 @@ mod tests {
             Arc::clone(&pending_writes),
         );
 
-        controller.execute(DispatchId::new(), control_device(switch_device(0), "switch0", Value::Boolean(true))).await;
+        let result = controller
+            .execute(DispatchId::new(), control_device(switch_device(0), "switch0", Value::Boolean(true)))
+            .await;
+        assert_eq!(result, Ok(()));
 
         assert!(pending_writes.confirm(PLUS_1_ID, 0, true, Instant::now()).is_none());
     }
@@ -369,9 +433,10 @@ mod tests {
         let server = mockito::Server::new_async().await;
         let (controller, pending_writes) = controller_with_pending_writes(&server, &[0]);
 
-        controller
+        let result = controller
             .execute(DispatchId::new(), control_device(switch_device(0), "switch0", Value::String("on".to_string())))
             .await;
+        assert_eq!(result, Ok(()));
 
         assert!(pending_writes.confirm(PLUS_1_ID, 0, true, Instant::now()).is_none());
     }
@@ -381,7 +446,10 @@ mod tests {
         let server = mockito::Server::new_async().await;
         let (controller, pending_writes) = controller_with_pending_writes(&server, &[0]);
 
-        controller.execute(DispatchId::new(), control_device(switch_device(0), "unknown", Value::Boolean(true))).await;
+        let result = controller
+            .execute(DispatchId::new(), control_device(switch_device(0), "unknown", Value::Boolean(true)))
+            .await;
+        assert_eq!(result, Ok(()));
 
         assert!(pending_writes.confirm(PLUS_1_ID, 0, true, Instant::now()).is_none());
     }

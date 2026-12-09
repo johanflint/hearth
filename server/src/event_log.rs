@@ -1,5 +1,5 @@
 use crate::database::{Database, DatabaseError};
-use crate::domain::{DispatchId, InitiatedBy};
+use crate::domain::{DispatchId, FailureReason, InitiatedBy};
 use chrono::{DateTime, TimeDelta, Utc};
 use rusqlite::{Connection, params};
 use std::collections::BTreeMap;
@@ -30,6 +30,14 @@ pub enum EventLogMessage {
         old_value: Option<String>,
         new_value: String,
         initiated_by: InitiatedBy,
+    },
+    CommandFailed {
+        at: DateTime<Utc>,
+        dispatch_id: DispatchId,
+        integration: &'static str,
+        device_id: DeviceId,
+        reason: FailureReason,
+        detail: String,
     },
 }
 
@@ -90,6 +98,20 @@ fn write(conn: &mut Connection, message: EventLogMessage) -> Result<(), EventLog
             )
             .map_err(DatabaseError::from)?;
         }
+        EventLogMessage::CommandFailed { at, dispatch_id, integration, device_id, reason, detail } => {
+            let reason = match reason {
+                FailureReason::Timeout => "timeout",
+                FailureReason::Unreachable => "unreachable",
+                FailureReason::RateLimited => "rate_limited",
+                FailureReason::Rejected => "rejected",
+            };
+            conn.execute(
+                "INSERT INTO events (at, kind, device_id, initiated_by, dispatch_id, integration, reason, detail)
+                 VALUES (?1, 'command_failed', ?2, 'hearth', ?3, ?4, ?5, ?6)",
+                params![at.to_rfc3339(), device_id, dispatch_id.to_string(), integration, reason, detail],
+            )
+            .map_err(DatabaseError::from)?;
+        }
     }
     Ok(())
 }
@@ -123,12 +145,15 @@ pub const MIGRATIONS: &[&str] = &[
     CREATE TABLE events (
         id INTEGER PRIMARY KEY,
         at TEXT NOT NULL,
-        kind TEXT NOT NULL,              -- property_changed
+        kind TEXT NOT NULL,              -- property_changed, command_failed
         device_id TEXT,
         property_id TEXT,
         old_value TEXT, new_value TEXT,  -- display values
         initiated_by TEXT NOT NULL,      -- hearth, external, device
-        dispatch_id TEXT                 -- no FK: the dispatch may have been dropped
+        dispatch_id TEXT,                -- no FK: the dispatch may have been dropped
+        integration TEXT,                -- the integration that failed the command
+        reason TEXT,                     -- failure reason
+        detail TEXT                      -- untranslated detail of why a command failed, for debugging purposes
     );
     CREATE INDEX events_device_at ON events(device_id, at);
     CREATE INDEX events_at ON events(at);
@@ -262,6 +287,63 @@ mod tests {
         let (.., initiated_by, dispatch_id) = write_and_read_event(property_changed(initiated_by)).await;
 
         assert_eq!((initiated_by.as_str(), dispatch_id), (expected, None));
+    }
+
+    #[rstest]
+    #[case::timeout(FailureReason::Timeout, "timeout")]
+    #[case::unreachable(FailureReason::Unreachable, "unreachable")]
+    #[case::rate_limited(FailureReason::RateLimited, "rate_limited")]
+    #[case::rejected(FailureReason::Rejected, "rejected")]
+    #[tokio::test]
+    async fn write_inserts_a_failed_command_with_its_dispatch(#[case] reason: FailureReason, #[case] expected: &str) {
+        let database = Database::open(Path::new(":memory:"), MIGRATIONS).unwrap();
+        let dispatch_id = DispatchId::new();
+        let message = EventLogMessage::CommandFailed {
+            at: at("2026-01-02T03:04:05Z"),
+            dispatch_id,
+            integration: "hue",
+            device_id: "device_id".to_string(),
+            reason,
+            detail: "500 Internal Server Error".to_string(),
+        };
+
+        let row: (String, String, String, String, String, String, String, String) = database
+            .call(move |conn| {
+                write(conn, message)?;
+                conn.query_row(
+                    "SELECT at, kind, device_id, initiated_by, dispatch_id, integration, reason, detail FROM events",
+                    [],
+                    |row| {
+                        Ok((
+                            row.get(0)?,
+                            row.get(1)?,
+                            row.get(2)?,
+                            row.get(3)?,
+                            row.get(4)?,
+                            row.get(5)?,
+                            row.get(6)?,
+                            row.get(7)?,
+                        ))
+                    },
+                )
+                .map_err(|e| EventLogError::Database(e.into()))
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(
+            row,
+            (
+                "2026-01-02T03:04:05+00:00".to_string(),
+                "command_failed".to_string(),
+                "device_id".to_string(),
+                "hearth".to_string(),
+                dispatch_id.to_string(),
+                "hue".to_string(),
+                expected.to_string(),
+                "500 Internal Server Error".to_string(),
+            )
+        );
     }
 
     fn at(rfc3339: &str) -> DateTime<Utc> {

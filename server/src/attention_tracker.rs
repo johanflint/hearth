@@ -169,7 +169,7 @@ mod tests {
     use super::*;
     use crate::domain::DispatchId;
     use crate::domain::property::Property;
-    use crate::domain::{Command, Controller, Event};
+    use crate::domain::{Command, CommandFailure, Controller, Event};
     use crate::flow_engine::FlowEngineError;
     use crate::integration::{Discovery, IntegrationError, SharedStatus};
     use crate::test_support::DeviceBuilder;
@@ -191,7 +191,9 @@ mod tests {
             "stub"
         }
 
-        async fn execute(&self, _dispatch_id: DispatchId, _command: Command) {}
+        async fn execute(&self, _dispatch_id: DispatchId, _command: Command) -> Result<(), Vec<CommandFailure>> {
+            Ok(())
+        }
     }
 
     #[derive(Debug)]

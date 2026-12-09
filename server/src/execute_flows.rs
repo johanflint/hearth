@@ -1,6 +1,8 @@
 use crate::attention::FlowRunReporter;
 use crate::claim_registry::{AuthorizeError, Claim, ClaimOrigin};
-use crate::domain::{ClaimMode, Command, Controller, Device, DispatchId, GeoLocation, controller_registry};
+use crate::domain::{
+    ClaimMode, Command, CommandFailure, Controller, Device, DispatchId, GeoLocation, controller_registry,
+};
 use crate::event_log::{EventLogMessage, EventLogSender, Origins};
 use crate::flow_engine::flow::Flow;
 use crate::flow_engine::property_command::ResolvedPropertyCommand;
@@ -242,7 +244,22 @@ async fn dispatch_commands(snapshot: &StoreSnapshot, dispatch_map: DispatchMap, 
     for (controller, command, origins) in controller_commands(snapshot, dispatches) {
         let dispatch_id = DispatchId::new();
         event_log::send(event_log, EventLogMessage::Dispatched { id: dispatch_id, at: Utc::now(), origins });
-        controller.execute(dispatch_id, command).await;
+        if let Err(failures) = controller.execute(dispatch_id, command).await {
+            let integration = controller.id();
+            for CommandFailure { device_id, reason, detail } in failures {
+                event_log::send(
+                    event_log,
+                    EventLogMessage::CommandFailed {
+                        at: Utc::now(),
+                        dispatch_id,
+                        integration,
+                        device_id,
+                        reason,
+                        detail,
+                    },
+                );
+            }
+        }
     }
 }
 
@@ -415,7 +432,7 @@ mod tests {
     use super::*;
     use crate::attention::FlowRun;
     use crate::domain::property::{BooleanProperty, PropertyType};
-    use crate::domain::{Color, Group, Owner, Zone};
+    use crate::domain::{Color, FailureReason, Group, Owner, Zone};
     use crate::domain::{Number, Value};
     use crate::flow_engine::action::DeviceCommand;
     use crate::flow_engine::flow::{FlowLink, FlowNode, FlowNodeKind};
@@ -1240,6 +1257,49 @@ mod tests {
         assert!(dispatches.is_empty());
     }
 
+    const FAILING_CONTROLLER_ID: &str = "dispatch_commands_failing";
+
+    #[derive(Debug)]
+    struct FailingController;
+
+    #[async_trait]
+    impl Controller for FailingController {
+        fn id(&self) -> &'static str {
+            FAILING_CONTROLLER_ID
+        }
+
+        async fn execute(&self, _dispatch_id: DispatchId, command: Command) -> Result<(), Vec<CommandFailure>> {
+            let Command::ControlDevice { device, .. } = command else { return Ok(()) };
+            Err(vec![CommandFailure {
+                device_id: device.id.clone(),
+                reason: FailureReason::Unreachable,
+                detail: "timed out".to_string(),
+            }])
+        }
+    }
+
+    #[tokio::test]
+    async fn dispatch_commands_sends_the_failed_commands_with_their_dispatch_to_the_event_log() {
+        controller_registry::register(Arc::new(FailingController));
+        let device = controlled_device("dispatch_failing_device", Some(FAILING_CONTROLLER_ID));
+        let dispatch_map = HashMap::from([(device.id.clone(), device_command(on_command(), &["flow"]))]);
+        let (event_log, mut rx) = mpsc::channel(8);
+
+        dispatch_commands(&snapshot_with_device(device), dispatch_map, &event_log).await;
+
+        let Ok(EventLogMessage::Dispatched { id, .. }) = rx.try_recv() else { panic!("expected a dispatch") };
+        let Ok(EventLogMessage::CommandFailed { dispatch_id, integration, device_id, reason, detail, .. }) =
+            rx.try_recv()
+        else {
+            panic!("expected a failed command")
+        };
+        assert_eq!(
+            (dispatch_id, integration, device_id.as_str(), reason, detail.as_str()),
+            (id, FAILING_CONTROLLER_ID, "dispatch_failing_device", FailureReason::Unreachable, "timed out")
+        );
+        assert!(rx.try_recv().is_err());
+    }
+
     #[derive(Debug)]
     struct StubController(&'static str);
 
@@ -1249,7 +1309,9 @@ mod tests {
             self.0
         }
 
-        async fn execute(&self, _dispatch_id: DispatchId, _command: Command) {}
+        async fn execute(&self, _dispatch_id: DispatchId, _command: Command) -> Result<(), Vec<CommandFailure>> {
+            Ok(())
+        }
     }
 
     fn dispatch_for(

@@ -32,7 +32,7 @@ pub use color::Color;
 pub use commands::Command;
 pub use connectivity::Connectivity;
 pub use contact_state::ContactState;
-pub use controller::Controller;
+pub use controller::{CommandFailure, Controller, FailureReason};
 pub use device::{Device, DeviceType};
 pub use dispatch_id::DispatchId;
 pub use events::{Event, GroupChanged, InitiatedBy, ZoneChanged};
