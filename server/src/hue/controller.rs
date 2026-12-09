@@ -112,7 +112,7 @@ impl HueController {
                     }
                     ValidatedValue::Clamped(value, PropertyError::ValueTooLarge) => {
                         #[rustfmt::skip]
-                        warn!(device_id = device.id, ?brightness_property, "🔆 Brightness value of '{}%' is too large, clamped to the maximim valid value of '{}%'", brightness, value);
+                        warn!(device_id = device.id, ?brightness_property, "🔆 Brightness value of '{}%' is too large, clamped to the maximum valid value of '{}%'", brightness, value);
                         value.as_f64()
                     }
                     ValidatedValue::Clamped(value, error) => {
@@ -144,7 +144,7 @@ impl HueController {
                         }
                         ValidatedValue::Clamped(value, PropertyError::ValueTooLarge) => {
                             #[rustfmt::skip]
-                            warn!(device_id = device.id, ?color_temperature_property, "🌈 Color temperature value of '{}K' is too large, clamped to the maximim valid value of '{}K'", color_temperature, value);
+                            warn!(device_id = device.id, ?color_temperature_property, "🌈 Color temperature value of '{}K' is too large, clamped to the maximum valid value of '{}K'", color_temperature, value);
                             value.as_u64()
                         }
                         ValidatedValue::Clamped(value, error) => {
@@ -344,7 +344,7 @@ impl HueController {
                     }
                     ValidatedValue::Clamped(value, PropertyError::ValueTooLarge) => {
                         #[rustfmt::skip]
-                        warn!(device_id = device.id, ?sensitivity_property, "🎚️ Motion sensor sensitivity value of '{}' is too large, clamped to the maximim valid value of '{}'", sensitivity, value);
+                        warn!(device_id = device.id, ?sensitivity_property, "🎚️ Motion sensor sensitivity value of '{}' is too large, clamped to the maximum valid value of '{}'", sensitivity, value);
                         value.as_u64()
                     }
                     ValidatedValue::Clamped(value, error) => {
