@@ -231,15 +231,8 @@ pub async fn scheduler(
 
                     debug!("🕗 Waking up flow '{}'...", flow.name());
                     let snapshot = notifier_rx_clone.borrow().clone();
-                    execute_flow(
-                        flow,
-                        Some(node_id),
-                        snapshot,
-                        preset_registry_clone,
-                        tx_clone.clone(),
-                        &environment_clone,
-                    )
-                    .await;
+                    execute_flow(flow, node_id, snapshot, preset_registry_clone, tx_clone.clone(), &environment_clone)
+                        .await;
                 });
                 sleeping.entry(key).or_default().push(ScheduledJob { generation, cancellation: cancellation_clone });
             }

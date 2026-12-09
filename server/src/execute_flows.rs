@@ -58,10 +58,10 @@ pub struct FlowRunEnvironment {
     pub timezone: Tz,
 }
 
-#[instrument(skip_all, fields(flow = flow.name(), node_id = node_id.as_deref().unwrap_or("<start>")))]
+#[instrument(skip_all, fields(flow = flow.name(), node_id = node_id))]
 pub async fn execute_flow(
     flow: Arc<Flow>,
-    node_id: Option<String>,
+    node_id: String,
     snapshot: StoreSnapshot,
     preset_registry: Arc<PresetRegistry>,
     tx: Sender<SchedulerCommand>,
@@ -72,7 +72,7 @@ pub async fn execute_flow(
         .preset_registry(preset_registry) // Passing the Arc to avoid expensive copies
         .location(environment.geo_location.clone())
         .build();
-    let result = flow_engine::execute(flow.clone(), node_id, &context, tx).await;
+    let result = flow_engine::execute(flow.clone(), Some(node_id), &context, tx).await;
     let Some(report) = report_run(&environment.flow_run_reporter, flow, result) else {
         // No successful runs
         return;
