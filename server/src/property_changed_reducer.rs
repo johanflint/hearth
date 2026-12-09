@@ -89,6 +89,7 @@ pub enum ReducerError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::DispatchId;
     use crate::domain::property::{BooleanProperty, NumberProperty};
     use crate::test_support::DeviceBuilder;
     use std::collections::HashMap;
@@ -117,12 +118,13 @@ mod tests {
 
     #[test]
     fn reduce_returns_error_if_the_device_is_unknown() {
+        let dispatch_id = DispatchId::new();
         let mut devices = create_devices();
         let result = reduce_property_changed_event(
             &mut devices,
             "unknown",
             "on",
-            InitiatedBy::Hearth,
+            InitiatedBy::Hearth(dispatch_id),
             at(),
             false,
             |_: &mut BooleanProperty| Ok(()),
@@ -134,12 +136,13 @@ mod tests {
 
     #[test]
     fn reduce_returns_error_if_the_property_is_unknown() {
+        let dispatch_id = DispatchId::new();
         let mut devices = create_devices();
         let result = reduce_property_changed_event(
             &mut devices,
             DEVICE_ID,
             "unknown",
-            InitiatedBy::Hearth,
+            InitiatedBy::Hearth(dispatch_id),
             at(),
             false,
             |_: &mut BooleanProperty| Ok(()),
@@ -154,12 +157,13 @@ mod tests {
 
     #[test]
     fn reduce_returns_error_if_the_property_type_is_incorrect() {
+        let dispatch_id = DispatchId::new();
         let mut devices = create_devices();
         let result = reduce_property_changed_event(
             &mut devices,
             DEVICE_ID,
             "on",
-            InitiatedBy::Hearth,
+            InitiatedBy::Hearth(dispatch_id),
             at(),
             false,
             |_: &mut NumberProperty| Ok(()),
@@ -178,12 +182,13 @@ mod tests {
 
     #[test]
     fn reduce_returns_error_if_the_lambda_returns_an_error() {
+        let dispatch_id = DispatchId::new();
         let mut devices = create_devices();
         let result = reduce_property_changed_event(
             &mut devices,
             DEVICE_ID,
             "on",
-            InitiatedBy::Hearth,
+            InitiatedBy::Hearth(dispatch_id),
             at(),
             false,
             |_: &mut BooleanProperty| Err(PropertyError::ReadOnly),
@@ -195,13 +200,14 @@ mod tests {
 
     #[test]
     fn reduce_returns_false_for_a_duplicate_value() {
+        let dispatch_id = DispatchId::new();
         let mut devices = create_devices(); // property "on" starts at false
 
         let first = reduce_property_changed_event(
             &mut devices,
             DEVICE_ID,
             "on",
-            InitiatedBy::Hearth,
+            InitiatedBy::Hearth(dispatch_id),
             at(),
             false,
             |p: &mut BooleanProperty| p.set_value(true),
@@ -212,7 +218,7 @@ mod tests {
             &mut devices,
             DEVICE_ID,
             "on",
-            InitiatedBy::Hearth,
+            InitiatedBy::Hearth(dispatch_id),
             at(),
             false,
             |p: &mut BooleanProperty| p.set_value(true),

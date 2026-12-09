@@ -1,6 +1,6 @@
 use crate::domain::device::Device;
 use crate::domain::property::{CartesianCoordinate, Gamut, PropertyLocator};
-use crate::domain::{Group, Number, Zone};
+use crate::domain::{DispatchId, Group, Number, Zone};
 use chrono::{DateTime, Utc};
 use std::collections::BTreeSet;
 
@@ -74,7 +74,8 @@ pub enum Event {
 
 #[derive(Copy, Clone, PartialEq, Debug)]
 pub enum InitiatedBy {
-    Hearth,
+    /// Hearth initiated, as part of the dispatch
+    Hearth(DispatchId),
     /// User initiated outside of Hearth
     External,
     /// The device corrected its own reported state, nobody changed it

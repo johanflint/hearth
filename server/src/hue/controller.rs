@@ -2,7 +2,7 @@ use crate::app_config::AppConfig;
 use crate::domain::property::{
     BooleanProperty, ColorProperty, NumberProperty, Property, PropertyError, PropertyType, ValidatedValue,
 };
-use crate::domain::{Color, Command, Controller, Device, DeviceType, Group, Zone};
+use crate::domain::{Color, Command, Controller, Device, DeviceType, DispatchId, Group, Zone};
 use crate::domain::{Number, Value};
 use crate::extensions::unsigned_ints_ext::MirekConversions;
 use crate::flow_engine::property_command::ResolvedPropertyCommand;
@@ -38,18 +38,22 @@ impl Controller for HueController {
     }
 
     #[instrument(skip_all)]
-    async fn execute(&self, command: Command) {
+    async fn execute(&self, dispatch_id: DispatchId, command: Command) {
         match command {
             Command::ControlDevice { device, property } => match device.r#type {
-                DeviceType::Light => self.control_device_light(device, property).await,
+                DeviceType::Light => self.control_device_light(device, property, dispatch_id).await,
                 DeviceType::MotionSensor => self.control_device_motion_sensor(device, property).await,
                 DeviceType::Remote => {}
                 DeviceType::ContactSensor => {}
                 DeviceType::Switch => {} // Doesn't exist for Hue
                 DeviceType::PresenceSensor => {}
             },
-            Command::ControlGroup { group, devices, property } => self.control_group(&group, &devices, &property).await,
-            Command::ControlZone { zone, devices, property } => self.control_zone(&zone, &devices, &property).await,
+            Command::ControlGroup { group, devices, property } => {
+                self.control_group(&group, &devices, &property, dispatch_id).await
+            }
+            Command::ControlZone { zone, devices, property } => {
+                self.control_zone(&zone, &devices, &property, dispatch_id).await
+            }
         }
     }
 }
@@ -172,11 +176,16 @@ impl HueController {
         Some((light_id.to_string(), LightRequest::new(on, brightness, color_temperature, color, transition)))
     }
 
-    async fn control_device_light(&self, device: Arc<Device>, property: Arc<HashMap<String, ResolvedPropertyCommand>>) {
+    async fn control_device_light(
+        &self,
+        device: Arc<Device>,
+        property: Arc<HashMap<String, ResolvedPropertyCommand>>,
+        dispatch_id: DispatchId,
+    ) {
         let Some((light_id, request)) = Self::light_request(&device, &property) else {
             return;
         };
-        self.send_light_request(&device, &light_id, &request).await;
+        self.send_light_request(&device, &light_id, &request, dispatch_id).await;
     }
 
     async fn control_group(
@@ -184,6 +193,7 @@ impl HueController {
         group: &Group,
         devices: &[Arc<Device>],
         property: &HashMap<String, ResolvedPropertyCommand>,
+        dispatch_id: DispatchId,
     ) {
         let target = GroupedLightTarget {
             kind: "group",
@@ -191,7 +201,7 @@ impl HueController {
             name: &group.name,
             grouped_light_id: group.external_id.as_deref(),
         };
-        self.control_grouped_light(&target, devices, property).await;
+        self.control_grouped_light(&target, devices, property, dispatch_id).await;
     }
 
     async fn control_zone(
@@ -199,6 +209,7 @@ impl HueController {
         zone: &Zone,
         devices: &[Arc<Device>],
         property: &HashMap<String, ResolvedPropertyCommand>,
+        dispatch_id: DispatchId,
     ) {
         let target = GroupedLightTarget {
             kind: "zone",
@@ -206,7 +217,7 @@ impl HueController {
             name: &zone.name,
             grouped_light_id: zone.external_id.as_deref(),
         };
-        self.control_grouped_light(&target, devices, property).await;
+        self.control_grouped_light(&target, devices, property, dispatch_id).await;
     }
 
     async fn control_grouped_light(
@@ -214,6 +225,7 @@ impl HueController {
         target: &GroupedLightTarget<'_>,
         devices: &[Arc<Device>],
         property: &HashMap<String, ResolvedPropertyCommand>,
+        dispatch_id: DispatchId,
     ) {
         // A light that can't be controlled is skipped, the same as when it is controlled on its own
         let mut light_writes = Vec::new();
@@ -226,22 +238,22 @@ impl HueController {
         let Some(first) = light_writes.first() else { return };
 
         let Some(grouped_light_id) = target.grouped_light_id else {
-            return self.control_lights_separately(&light_writes).await;
+            return self.control_lights_separately(&light_writes, dispatch_id).await;
         };
 
         // The grouped light would also control the lights that were skipped
         if light_writes.len() != devices.len() {
-            return self.control_lights_separately(&light_writes).await;
+            return self.control_lights_separately(&light_writes, dispatch_id).await;
         }
 
         // Clamping and gamut are per light, so the requests can differ even though the properties are the same
         if light_writes.iter().any(|light_write| light_write.request != first.request) {
-            return self.control_lights_separately(&light_writes).await;
+            return self.control_lights_separately(&light_writes, dispatch_id).await;
         }
 
         let now = Instant::now();
         for light_write in &light_writes {
-            self.pending_writes.record(&light_write.light_id, &first.request, now);
+            self.pending_writes.record(dispatch_id, &light_write.light_id, &first.request, now);
         }
 
         info!(
@@ -256,14 +268,21 @@ impl HueController {
         self.send_request(&first.request, &url, &first.device, target.kind).await;
     }
 
-    async fn control_lights_separately(&self, light_writes: &[LightWrite]) {
+    async fn control_lights_separately(&self, light_writes: &[LightWrite], dispatch_id: DispatchId) {
         for light_write in light_writes {
-            self.send_light_request(&light_write.device, &light_write.light_id, &light_write.request).await;
+            self.send_light_request(&light_write.device, &light_write.light_id, &light_write.request, dispatch_id)
+                .await;
         }
     }
 
-    async fn send_light_request(&self, device: &Device, light_id: &str, request: &LightRequest) {
-        self.pending_writes.record(light_id, request, Instant::now());
+    async fn send_light_request(
+        &self,
+        device: &Device,
+        light_id: &str,
+        request: &LightRequest,
+        dispatch_id: DispatchId,
+    ) {
+        self.pending_writes.record(dispatch_id, light_id, request, Instant::now());
 
         let url = format!("{}/clip/v2/resource/light/{}", self.config.hue().url(), light_id);
         self.send_request(request, &url, device, "light").await;
@@ -427,7 +446,7 @@ mod tests {
 
         {
             let _guard = logs.capture();
-            controller.execute(control_group(Some(GROUPED_LIGHT_ID), devices, turn_on())).await;
+            controller.execute(DispatchId::new(), control_group(Some(GROUPED_LIGHT_ID), devices, turn_on())).await;
         }
 
         group_mock.assert_async().await;
@@ -451,7 +470,7 @@ mod tests {
 
         {
             let _guard = logs.capture();
-            controller.execute(control_group(None, devices, turn_on())).await;
+            controller.execute(DispatchId::new(), control_group(None, devices, turn_on())).await;
         }
 
         light1_mock.assert_async().await;
@@ -480,7 +499,7 @@ mod tests {
 
         {
             let _guard = logs.capture();
-            controller.execute(control_group(Some(GROUPED_LIGHT_ID), devices, property)).await;
+            controller.execute(DispatchId::new(), control_group(Some(GROUPED_LIGHT_ID), devices, property)).await;
         }
 
         group_mock.assert_async().await;
@@ -504,7 +523,7 @@ mod tests {
 
         {
             let _guard = logs.capture();
-            controller.execute(control_group(Some(GROUPED_LIGHT_ID), devices, turn_on())).await;
+            controller.execute(DispatchId::new(), control_group(Some(GROUPED_LIGHT_ID), devices, turn_on())).await;
         }
 
         group_mock.assert_async().await;
@@ -526,7 +545,7 @@ mod tests {
 
         {
             let _guard = logs.capture();
-            controller.execute(control_group(Some(GROUPED_LIGHT_ID), devices, turn_on())).await;
+            controller.execute(DispatchId::new(), control_group(Some(GROUPED_LIGHT_ID), devices, turn_on())).await;
         }
 
         group_mock.assert_async().await;
@@ -546,7 +565,7 @@ mod tests {
 
         {
             let _guard = logs.capture();
-            controller.execute(control_zone(Some(GROUPED_LIGHT_ID), devices, turn_on())).await;
+            controller.execute(DispatchId::new(), control_zone(Some(GROUPED_LIGHT_ID), devices, turn_on())).await;
         }
 
         zone_mock.assert_async().await;
@@ -571,7 +590,7 @@ mod tests {
 
         {
             let _guard = logs.capture();
-            controller.execute(control_zone(None, devices, turn_on())).await;
+            controller.execute(DispatchId::new(), control_zone(None, devices, turn_on())).await;
         }
 
         light1_mock.assert_async().await;
@@ -594,7 +613,7 @@ mod tests {
 
         {
             let _guard = logs.capture();
-            controller.execute(control_zone(Some(GROUPED_LIGHT_ID), devices, turn_on())).await;
+            controller.execute(DispatchId::new(), control_zone(Some(GROUPED_LIGHT_ID), devices, turn_on())).await;
         }
 
         zone_mock.assert_async().await;
@@ -632,7 +651,12 @@ mod tests {
 
         {
             let _guard = logs.capture();
-            controller.execute(control_group(None, vec![light("device1", Some("light1"), None)], turn_on())).await;
+            controller
+                .execute(
+                    DispatchId::new(),
+                    control_group(None, vec![light("device1", Some("light1"), None)], turn_on()),
+                )
+                .await;
         }
 
         light_mock.assert_async().await;
@@ -725,8 +749,11 @@ mod tests {
         }))
         .unwrap();
 
-        assert!(pending_writes.confirm(&change, Instant::now()), "no pending write for '{light_id}'");
-        assert!(!pending_writes.confirm(&change, Instant::now()), "more than one pending write for '{light_id}'");
+        assert!(pending_writes.confirm(&change, Instant::now()).is_some(), "no pending write for '{light_id}'");
+        assert!(
+            pending_writes.confirm(&change, Instant::now()).is_none(),
+            "more than one pending write for '{light_id}'"
+        );
     }
 
     // Collects the log messages on the current thread, so a test can check that something was logged only once

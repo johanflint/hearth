@@ -1,3 +1,4 @@
+use crate::domain::DispatchId;
 use crate::domain::commands::Command;
 use async_trait::async_trait;
 use std::fmt::Debug;
@@ -6,5 +7,5 @@ use std::fmt::Debug;
 pub trait Controller: Debug + Send + Sync {
     fn id(&self) -> &'static str;
 
-    async fn execute(&self, command: Command);
+    async fn execute(&self, dispatch_id: DispatchId, command: Command);
 }

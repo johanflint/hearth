@@ -167,6 +167,7 @@ fn since_of(previous: &[Attention], subject: &Subject, issue: &Issue, now: DateT
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::DispatchId;
     use crate::domain::property::Property;
     use crate::domain::{Command, Controller, Event};
     use crate::flow_engine::FlowEngineError;
@@ -190,7 +191,7 @@ mod tests {
             "stub"
         }
 
-        async fn execute(&self, _command: Command) {}
+        async fn execute(&self, _dispatch_id: DispatchId, _command: Command) {}
     }
 
     #[derive(Debug)]

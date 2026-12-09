@@ -93,10 +93,9 @@ pub fn mqtt_listen(
 }
 
 fn switch_initiated_by(pending_writes: &PendingWrites, device_id: &str, status: &SwitchStatus) -> InitiatedBy {
-    if pending_writes.confirm(device_id, status.id, status.output, Instant::now()) {
-        InitiatedBy::Hearth
-    } else {
-        InitiatedBy::External
+    match pending_writes.confirm(device_id, status.id, status.output, Instant::now()) {
+        Some(dispatch_id) => InitiatedBy::Hearth(dispatch_id),
+        None => InitiatedBy::External,
     }
 }
 
@@ -129,6 +128,7 @@ pub enum ParseError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::DispatchId;
     use bytes::Bytes;
     use pretty_assertions::assert_eq;
     use rstest::rstest;
@@ -162,12 +162,13 @@ mod tests {
 
     #[test]
     fn switch_initiated_by_recognizes_an_echo_of_a_hearth_write() {
+        let dispatch_id = DispatchId::new();
         let pending_writes = PendingWrites::default();
-        pending_writes.record("shelly-1", 0, true, Instant::now());
+        pending_writes.record(dispatch_id, "shelly-1", 0, true, Instant::now());
 
         let initiated_by = switch_initiated_by(&pending_writes, "shelly-1", &SwitchStatus { id: 0, output: true });
 
-        assert_eq!(initiated_by, InitiatedBy::Hearth);
+        assert_eq!(initiated_by, InitiatedBy::Hearth(dispatch_id));
     }
 
     #[test]
@@ -181,7 +182,7 @@ mod tests {
     #[test]
     fn switch_initiated_by_treats_the_opposite_value_as_external() {
         let pending_writes = PendingWrites::default();
-        pending_writes.record("shelly-1", 0, true, Instant::now());
+        pending_writes.record(DispatchId::new(), "shelly-1", 0, true, Instant::now());
 
         let initiated_by = switch_initiated_by(&pending_writes, "shelly-1", &SwitchStatus { id: 0, output: false });
 
@@ -191,7 +192,7 @@ mod tests {
     #[test]
     fn switch_initiated_by_treats_a_change_to_another_switch_as_external() {
         let pending_writes = PendingWrites::default();
-        pending_writes.record("shelly-1", 0, true, Instant::now());
+        pending_writes.record(DispatchId::new(), "shelly-1", 0, true, Instant::now());
 
         let initiated_by = switch_initiated_by(&pending_writes, "shelly-1", &SwitchStatus { id: 1, output: true });
 
@@ -201,7 +202,7 @@ mod tests {
     #[test]
     fn switch_initiated_by_treats_a_second_identical_change_as_external() {
         let pending_writes = PendingWrites::default();
-        pending_writes.record("shelly-1", 0, true, Instant::now());
+        pending_writes.record(DispatchId::new(), "shelly-1", 0, true, Instant::now());
         let status = SwitchStatus { id: 0, output: true };
         switch_initiated_by(&pending_writes, "shelly-1", &status);
 

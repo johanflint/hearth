@@ -1,3 +1,4 @@
+use crate::domain::DispatchId;
 use crate::hue::domain::{LightChanged, LightRequest};
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -14,8 +15,8 @@ pub struct PendingWrites {
 }
 
 impl PendingWrites {
-    pub fn record(&self, light_id: &str, request: &LightRequest, now: Instant) {
-        let write = PendingWrite::from_request(request, now + ECHO_TIMEOUT);
+    pub fn record(&self, dispatch_id: DispatchId, light_id: &str, request: &LightRequest, now: Instant) {
+        let write = PendingWrite::from_request(request, dispatch_id, now + ECHO_TIMEOUT);
         if write.is_empty() {
             return;
         }
@@ -27,20 +28,19 @@ impl PendingWrites {
         pending.push(write);
     }
 
-    pub fn confirm(&self, change: &LightChanged, now: Instant) -> bool {
+    /// Returns the dispatch of the write that the change confirms
+    pub fn confirm(&self, change: &LightChanged, now: Instant) -> Option<DispatchId> {
         let mut writes = self.writes.lock().unwrap();
-        let Some(pending) = writes.get_mut(&change.id) else {
-            return false;
-        };
+        let pending = writes.get_mut(&change.id)?;
 
         pending.retain(|w| w.expires_at > now);
-        let confirmed = pending.iter_mut().any(|w| w.confirm(change));
+        let dispatch_id = pending.iter_mut().find_map(|w| w.confirm(change).then_some(w.dispatch_id));
         pending.retain(|w| !w.is_empty());
         if pending.is_empty() {
             writes.remove(&change.id);
         }
 
-        confirmed
+        dispatch_id
     }
 }
 
@@ -48,6 +48,7 @@ impl PendingWrites {
 // Lights are the only ones that can be claimed
 #[derive(Debug)]
 struct PendingWrite {
+    dispatch_id: DispatchId,
     on: Option<bool>,
     brightness: Option<f64>,
     mirek: Option<u64>,
@@ -56,8 +57,9 @@ struct PendingWrite {
 }
 
 impl PendingWrite {
-    fn from_request(request: &LightRequest, expires_at: Instant) -> Self {
+    fn from_request(request: &LightRequest, dispatch_id: DispatchId, expires_at: Instant) -> Self {
         PendingWrite {
+            dispatch_id,
             on: request.on.as_ref().map(|on| on.on),
             brightness: request.dimming.as_ref().map(|dimming| dimming.brightness),
             mirek: request.color_temperature.as_ref().map(|color_temperature| color_temperature.mirek),
@@ -127,85 +129,94 @@ mod tests {
     fn confirm_matches_a_brightness_within_the_tolerance() {
         let pending_writes = PendingWrites::default();
         let now = Instant::now();
-        pending_writes.record(LIGHT_ID, &request(None, Some(40.0), None), now);
+        pending_writes.record(DispatchId::new(), LIGHT_ID, &request(None, Some(40.0), None), now);
 
-        assert!(pending_writes.confirm(&change(json!({ "dimming": { "brightness": 39.92 } })), now));
+        assert!(pending_writes.confirm(&change(json!({ "dimming": { "brightness": 39.92 } })), now).is_some());
     }
 
     #[test]
     fn confirm_rejects_a_brightness_outside_the_tolerance() {
         let pending_writes = PendingWrites::default();
         let now = Instant::now();
-        pending_writes.record(LIGHT_ID, &request(None, Some(40.0), None), now);
+        pending_writes.record(DispatchId::new(), LIGHT_ID, &request(None, Some(40.0), None), now);
 
-        assert!(!pending_writes.confirm(&change(json!({ "dimming": { "brightness": 80.0 } })), now));
+        assert!(pending_writes.confirm(&change(json!({ "dimming": { "brightness": 80.0 } })), now).is_none());
     }
 
     #[test]
     fn confirm_rejects_an_unknown_light() {
         let pending_writes = PendingWrites::default();
 
-        assert!(!pending_writes.confirm(&change(json!({ "dimming": { "brightness": 40.0 } })), Instant::now()));
+        assert!(
+            pending_writes.confirm(&change(json!({ "dimming": { "brightness": 40.0 } })), Instant::now()).is_none()
+        );
     }
 
     #[test]
     fn confirm_rejects_an_expired_write() {
         let pending_writes = PendingWrites::default();
         let now = Instant::now();
-        pending_writes.record(LIGHT_ID, &request(None, Some(40.0), None), now);
+        pending_writes.record(DispatchId::new(), LIGHT_ID, &request(None, Some(40.0), None), now);
 
-        assert!(!pending_writes.confirm(&change(json!({ "dimming": { "brightness": 40.0 } })), now + ECHO_TIMEOUT));
+        assert!(
+            pending_writes.confirm(&change(json!({ "dimming": { "brightness": 40.0 } })), now + ECHO_TIMEOUT).is_none()
+        );
     }
 
     #[test]
     fn confirm_matches_a_mirek_with_its_linked_color() {
         let pending_writes = PendingWrites::default();
         let now = Instant::now();
-        pending_writes.record(LIGHT_ID, &request(None, None, Some(366)), now);
+        pending_writes.record(DispatchId::new(), LIGHT_ID, &request(None, None, Some(366)), now);
 
         let change = change(
             json!({ "color": { "xy": { "x": 0.4584, "y": 0.41 } }, "color_temperature": { "mirek": 367, "mirek_valid": true } }),
         );
-        assert!(pending_writes.confirm(&change, now));
+        assert!(pending_writes.confirm(&change, now).is_some());
     }
 
     #[test]
     fn confirm_matches_fields_reported_in_separate_updates() {
         let pending_writes = PendingWrites::default();
         let now = Instant::now();
-        pending_writes.record(LIGHT_ID, &request(Some(true), Some(40.0), None), now);
+        let dispatch_id = DispatchId::new();
+        pending_writes.record(dispatch_id, LIGHT_ID, &request(Some(true), Some(40.0), None), now);
 
-        assert!(pending_writes.confirm(&change(json!({ "on": { "on": true } })), now));
-        assert!(pending_writes.confirm(&change(json!({ "dimming": { "brightness": 40.0 } })), now));
+        assert_eq!(pending_writes.confirm(&change(json!({ "on": { "on": true } })), now), Some(dispatch_id));
+        assert_eq!(
+            pending_writes.confirm(&change(json!({ "dimming": { "brightness": 40.0 } })), now),
+            Some(dispatch_id)
+        );
     }
 
     #[test]
     fn confirm_consumes_the_matched_field() {
         let pending_writes = PendingWrites::default();
         let now = Instant::now();
-        pending_writes.record(LIGHT_ID, &request(None, Some(40.0), None), now);
+        pending_writes.record(DispatchId::new(), LIGHT_ID, &request(None, Some(40.0), None), now);
         pending_writes.confirm(&change(json!({ "dimming": { "brightness": 40.0 } })), now);
 
-        assert!(!pending_writes.confirm(&change(json!({ "dimming": { "brightness": 40.0 } })), now));
+        assert!(pending_writes.confirm(&change(json!({ "dimming": { "brightness": 40.0 } })), now).is_none());
     }
 
     #[test]
     fn confirm_matches_the_echoes_of_consecutive_writes() {
         let pending_writes = PendingWrites::default();
         let now = Instant::now();
-        pending_writes.record(LIGHT_ID, &request(None, Some(40.0), None), now);
-        pending_writes.record(LIGHT_ID, &request(None, Some(60.0), None), now);
+        let (first, second) = (DispatchId::new(), DispatchId::new());
+        pending_writes.record(first, LIGHT_ID, &request(None, Some(40.0), None), now);
+        pending_writes.record(second, LIGHT_ID, &request(None, Some(60.0), None), now);
 
-        assert!(pending_writes.confirm(&change(json!({ "dimming": { "brightness": 40.0 } })), now));
-        assert!(pending_writes.confirm(&change(json!({ "dimming": { "brightness": 60.0 } })), now));
+        assert_eq!(pending_writes.confirm(&change(json!({ "dimming": { "brightness": 60.0 } })), now), Some(second));
+        assert_eq!(pending_writes.confirm(&change(json!({ "dimming": { "brightness": 40.0 } })), now), Some(first));
     }
 
     #[test]
     fn record_prunes_expired_writes() {
         let pending_writes = PendingWrites::default();
         let now = Instant::now();
-        pending_writes.record(LIGHT_ID, &request(None, Some(40.0), None), now);
-        pending_writes.record(LIGHT_ID, &request(None, Some(60.0), None), now + ECHO_TIMEOUT);
+        pending_writes.record(DispatchId::new(), LIGHT_ID, &request(None, Some(40.0), None), now);
+        pending_writes.record(DispatchId::new(), LIGHT_ID, &request(None, Some(60.0), None), now + ECHO_TIMEOUT);
 
         assert_eq!(pending_writes.writes.lock().unwrap()[LIGHT_ID].len(), 1);
     }

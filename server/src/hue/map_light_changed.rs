@@ -66,6 +66,7 @@ pub fn map_light_changed_property(property: LightChanged, initiated_by: Initiate
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::DispatchId;
     use crate::domain::Event::{BooleanPropertyChanged, ColorPropertyChanged, NumberPropertyChanged};
     use crate::domain::Number::{Float, PositiveInt};
     use crate::domain::property::Gamut;
@@ -79,6 +80,7 @@ mod tests {
 
     #[test]
     fn maps_no_changes() {
+        let dispatch_id = DispatchId::new();
         let light_changed = LightChanged {
             id: "42".to_string(),
             owner: HueOwner { rid: "84a3be14-5d90-4165-ac64-818b7981bb32".to_string(), rtype: "device".to_string() },
@@ -88,12 +90,13 @@ mod tests {
             color: None,
         };
 
-        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth, at());
+        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth(dispatch_id), at());
         assert_eq!(result.len(), 0);
     }
 
     #[test]
     fn maps_on_property() {
+        let dispatch_id = DispatchId::new();
         let light_changed = LightChanged {
             id: "42".to_string(),
             owner: HueOwner { rid: "84a3be14-5d90-4165-ac64-818b7981bb32".to_string(), rtype: "device".to_string() },
@@ -103,7 +106,7 @@ mod tests {
             color: None,
         };
 
-        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth, at());
+        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth(dispatch_id), at());
         assert_eq!(result.len(), 1);
         assert_eq!(
             result[0],
@@ -111,7 +114,7 @@ mod tests {
                 device_id: "84a3be14-5d90-4165-ac64-818b7981bb32".to_string(),
                 property_id: PropertyLocator::Name("on".to_string()),
                 value: true,
-                initiated_by: InitiatedBy::Hearth,
+                initiated_by: InitiatedBy::Hearth(dispatch_id),
                 at: at(),
                 device_reached: true,
             }
@@ -120,6 +123,7 @@ mod tests {
 
     #[test]
     fn maps_dimming_property() {
+        let dispatch_id = DispatchId::new();
         let light_changed = LightChanged {
             id: "42".to_string(),
             owner: HueOwner { rid: "84a3be14-5d90-4165-ac64-818b7981bb32".to_string(), rtype: "device".to_string() },
@@ -129,7 +133,7 @@ mod tests {
             color: None,
         };
 
-        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth, at());
+        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth(dispatch_id), at());
         assert_eq!(result.len(), 1);
         assert_eq!(
             result[0],
@@ -137,7 +141,7 @@ mod tests {
                 device_id: "84a3be14-5d90-4165-ac64-818b7981bb32".to_string(),
                 property_id: PropertyLocator::Name("brightness".to_string()),
                 value: Some(Float(20.8)),
-                initiated_by: InitiatedBy::Hearth,
+                initiated_by: InitiatedBy::Hearth(dispatch_id),
                 at: at(),
                 device_reached: true,
             }
@@ -146,6 +150,7 @@ mod tests {
 
     #[test]
     fn maps_color_temperature_property() {
+        let dispatch_id = DispatchId::new();
         let light_changed = LightChanged {
             id: "42".to_string(),
             owner: HueOwner { rid: "84a3be14-5d90-4165-ac64-818b7981bb32".to_string(), rtype: "device".to_string() },
@@ -155,7 +160,7 @@ mod tests {
             color: None,
         };
 
-        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth, at());
+        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth(dispatch_id), at());
         assert_eq!(result.len(), 1);
         assert_eq!(
             result[0],
@@ -163,7 +168,7 @@ mod tests {
                 device_id: "84a3be14-5d90-4165-ac64-818b7981bb32".to_string(),
                 property_id: PropertyLocator::Name("colorTemperature".to_string()),
                 value: Some(PositiveInt(6535)),
-                initiated_by: InitiatedBy::Hearth,
+                initiated_by: InitiatedBy::Hearth(dispatch_id),
                 at: at(),
                 device_reached: true,
             }
@@ -172,6 +177,7 @@ mod tests {
 
     #[test]
     fn ignores_color_temperature_if_mirek_is_invalid() {
+        let dispatch_id = DispatchId::new();
         let light_changed = LightChanged {
             id: "42".to_string(),
             owner: HueOwner { rid: "84a3be14-5d90-4165-ac64-818b7981bb32".to_string(), rtype: "device".to_string() },
@@ -181,7 +187,7 @@ mod tests {
             color: None,
         };
 
-        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth, at());
+        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth(dispatch_id), at());
         assert_eq!(result.len(), 0);
     }
 
@@ -189,6 +195,7 @@ mod tests {
     #[case::mirek_too_small(152, 6535)]
     #[case::mirek_too_big(501, 2000)]
     fn ignores_color_temperature_if_mirek_is_out_of_bounds(#[case] mirek: u64, #[case] expected_kelvin: u64) {
+        let dispatch_id = DispatchId::new();
         let light_changed = LightChanged {
             id: "42".to_string(),
             owner: HueOwner { rid: "84a3be14-5d90-4165-ac64-818b7981bb32".to_string(), rtype: "device".to_string() },
@@ -198,7 +205,7 @@ mod tests {
             color: None,
         };
 
-        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth, at());
+        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth(dispatch_id), at());
         assert_eq!(result.len(), 1);
         assert_eq!(
             result[0],
@@ -206,7 +213,7 @@ mod tests {
                 device_id: "84a3be14-5d90-4165-ac64-818b7981bb32".to_string(),
                 property_id: PropertyLocator::Name("colorTemperature".to_string()),
                 value: Some(PositiveInt(expected_kelvin)),
-                initiated_by: InitiatedBy::Hearth,
+                initiated_by: InitiatedBy::Hearth(dispatch_id),
                 at: at(),
                 device_reached: true,
             }

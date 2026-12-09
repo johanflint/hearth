@@ -242,7 +242,7 @@ async fn dispatch_commands(snapshot: &StoreSnapshot, dispatch_map: DispatchMap, 
     for (controller, command, origins) in controller_commands(snapshot, dispatches) {
         let dispatch_id = DispatchId::new();
         event_log::send(event_log, EventLogMessage::Dispatched { id: dispatch_id, at: Utc::now(), origins });
-        controller.execute(command).await;
+        controller.execute(dispatch_id, command).await;
     }
 }
 
@@ -1249,7 +1249,7 @@ mod tests {
             self.0
         }
 
-        async fn execute(&self, _command: Command) {}
+        async fn execute(&self, _dispatch_id: DispatchId, _command: Command) {}
     }
 
     fn dispatch_for(

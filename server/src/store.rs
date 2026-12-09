@@ -413,6 +413,7 @@ fn resolve_property_id<T: 'static + Property>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::DispatchId;
     use crate::domain::{Group, InitiatedBy, Zone};
     use crate::test_support::DeviceBuilder;
     use chrono::{DateTime, Utc};
@@ -1419,6 +1420,7 @@ mod tests {
 
     #[tokio::test]
     async fn property_change_is_persisted_in_the_store() {
+        let dispatch_id = DispatchId::new();
         let (tx, rx) = channel::<Event>(8);
         let (mut store, _reactive_rx) = Store::new(rx, vec![], vec![]);
         let mut notifier = store.notifier();
@@ -1437,7 +1439,7 @@ mod tests {
             device_id: "device".to_string(),
             property_id: PropertyLocator::Name("on".to_string()),
             value: true,
-            initiated_by: InitiatedBy::Hearth,
+            initiated_by: InitiatedBy::Hearth(dispatch_id),
             at: at(),
             device_reached: true,
         })
@@ -1456,6 +1458,7 @@ mod tests {
 
     #[tokio::test]
     async fn reactive_updates_are_never_merged_even_under_back_to_back_events() {
+        let dispatch_id = DispatchId::new();
         // Regression test: every event must produce its own reactive update, in
         // order, with no merging/dropping - even when several events are sent
         // before the store has a chance to process the first one.
@@ -1477,7 +1480,7 @@ mod tests {
             device_id: "device".to_string(),
             property_id: PropertyLocator::Name("on".to_string()),
             value: true,
-            initiated_by: InitiatedBy::Hearth,
+            initiated_by: InitiatedBy::Hearth(dispatch_id),
             at: at(),
             device_reached: false,
         })
@@ -1487,7 +1490,7 @@ mod tests {
             device_id: "device".to_string(),
             property_id: PropertyLocator::Name("motion".to_string()),
             value: true,
-            initiated_by: InitiatedBy::Hearth,
+            initiated_by: InitiatedBy::Hearth(dispatch_id),
             at: at(),
             device_reached: false,
         })
@@ -1503,7 +1506,7 @@ mod tests {
             Some(PropertyChange {
                 device_id: "device".to_string(),
                 property_id: "on".to_string(),
-                initiated_by: InitiatedBy::Hearth
+                initiated_by: InitiatedBy::Hearth(dispatch_id)
             })
         );
 
@@ -1513,13 +1516,14 @@ mod tests {
             Some(PropertyChange {
                 device_id: "device".to_string(),
                 property_id: "motion".to_string(),
-                initiated_by: InitiatedBy::Hearth
+                initiated_by: InitiatedBy::Hearth(dispatch_id)
             })
         );
     }
 
     #[tokio::test]
     async fn reactive_update_reports_no_change_when_the_event_is_rejected() {
+        let dispatch_id = DispatchId::new();
         let (tx, rx) = channel::<Event>(8);
         let (mut store, mut reactive_rx) = Store::new(rx, vec![], vec![]);
 
@@ -1532,7 +1536,7 @@ mod tests {
             device_id: "unknown".to_string(),
             property_id: PropertyLocator::Name("on".to_string()),
             value: true,
-            initiated_by: InitiatedBy::Hearth,
+            initiated_by: InitiatedBy::Hearth(dispatch_id),
             at: at(),
             device_reached: false,
         })
@@ -1545,6 +1549,7 @@ mod tests {
 
     #[tokio::test]
     async fn reactive_updates_survive_filling_the_channel_beyond_capacity() {
+        let dispatch_id = DispatchId::new();
         // Regression test for the channel's core promise: even once the reactive
         // channel (REACTIVE_CHANNEL_CAPACITY slots) fills up completely because the
         // consumer is falling behind, Store::listen just blocks until there's room -
@@ -1566,7 +1571,7 @@ mod tests {
                 device_id: "device".to_string(),
                 property_id: PropertyLocator::Name("on".to_string()),
                 value: i % 2 == 0,
-                initiated_by: InitiatedBy::Hearth,
+                initiated_by: InitiatedBy::Hearth(dispatch_id),
                 at: at(),
                 device_reached: false,
             })

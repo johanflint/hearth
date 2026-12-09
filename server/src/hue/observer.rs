@@ -233,8 +233,8 @@ fn light_initiated_by(
     pending_writes: &PendingWrites,
     store_rx: &WatchReceiver<StoreSnapshot>,
 ) -> InitiatedBy {
-    if pending_writes.confirm(change, Instant::now()) {
-        return InitiatedBy::Hearth;
+    if let Some(dispatch_id) = pending_writes.confirm(change, Instant::now()) {
+        return InitiatedBy::Hearth(dispatch_id);
     }
 
     let snapshot = store_rx.borrow().clone(); // Cheap: clones the Arcs
@@ -258,6 +258,7 @@ fn describe(result: Result<(), JoinError>) -> &'static str {
 mod tests {
     use super::*;
     use crate::domain::Device;
+    use crate::domain::DispatchId;
     use crate::domain::property::CartesianCoordinate;
     use crate::hue::domain::LightRequest;
     use crate::test_support::DeviceBuilder;
@@ -288,13 +289,14 @@ mod tests {
 
     #[test]
     fn light_initiated_by_recognizes_an_echo_of_a_hearth_write() {
+        let dispatch_id = DispatchId::new();
         let pending_writes = PendingWrites::default();
         let request = LightRequest::new(None, None, None, Some(CartesianCoordinate::new(0.5, 0.4)), None);
-        pending_writes.record(LIGHT_ID, &request, Instant::now());
+        pending_writes.record(dispatch_id, LIGHT_ID, &request, Instant::now());
 
         assert_eq!(
             light_initiated_by(&color_changed(0.5, 0.4), &pending_writes, &store_rx(device())),
-            InitiatedBy::Hearth
+            InitiatedBy::Hearth(dispatch_id)
         );
     }
 
