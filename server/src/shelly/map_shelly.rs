@@ -3,12 +3,12 @@ use crate::domain::{Connectivity, Device, DeviceType};
 use crate::shelly::controller::CONTROLLER_ID;
 use crate::shelly::domain::{Component, PresenceZoneStatus, SwitchStatus};
 use crate::shelly::prober::ProbedDevice;
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use std::collections::HashMap;
 use strum::IntoEnumIterator;
 use tracing::debug;
 
-pub fn map_shelly(probed_device: &ProbedDevice) -> Option<Device> {
+pub fn map_shelly(probed_device: &ProbedDevice, now: DateTime<Utc>) -> Option<Device> {
     let Some(MappedProperties { device_type, mut properties }) =
         map_switch(probed_device).or_else(|| map_presence_sensor(probed_device))
     else {
@@ -43,7 +43,7 @@ pub fn map_shelly(probed_device: &ProbedDevice) -> Option<Device> {
         name,
         claimable: true,
         properties,
-        last_seen: Some(Utc::now()),
+        last_seen: Some(now),
         external_id: None,
         address: Some(probed_device.address.to_string()),
         controller_id: Some(CONTROLLER_ID),
@@ -118,9 +118,13 @@ mod tests {
     };
     use pretty_assertions::assert_eq;
 
+    fn at() -> DateTime<Utc> {
+        "2026-12-07T21:00:00Z".parse().unwrap()
+    }
+
     #[test]
     fn maps_a_plus_1_to_a_switch_device() {
-        let device = map_shelly(&probed_plus_1()).unwrap();
+        let device = map_shelly(&probed_plus_1(), at()).unwrap();
 
         assert_eq!(device.id, PLUS_1_ID);
         assert_eq!(device.r#type, DeviceType::Switch);
@@ -134,7 +138,7 @@ mod tests {
 
     #[test]
     fn maps_a_device_to_a_connected_readonly_connectivity_property() {
-        let device = map_shelly(&probed_plus_1()).unwrap();
+        let device = map_shelly(&probed_plus_1(), at()).unwrap();
 
         let property = device.get_property::<EnumProperty>("connectivity").unwrap();
         assert_eq!(property.value(), Some("connected"));
@@ -144,16 +148,15 @@ mod tests {
 
     #[test]
     fn maps_a_device_as_seen_now() {
-        let before = Utc::now();
+        let device = map_shelly(&probed_plus_1(), at()).unwrap();
 
-        let device = map_shelly(&probed_plus_1()).unwrap();
-
-        assert!(device.last_seen.is_some_and(|last_seen| before <= last_seen && last_seen <= Utc::now()));
+        assert_eq!(device.last_seen, Some(at()));
     }
 
     #[test]
     fn maps_a_switch_to_a_boolean_property_with_the_component_key_as_external_id() {
-        let device = map_shelly(&probed_device(PLUS_1_ID, &[ble_component(), switch_component(0, true)])).unwrap();
+        let device =
+            map_shelly(&probed_device(PLUS_1_ID, &[ble_component(), switch_component(0, true)]), at()).unwrap();
 
         let property = device.get_property::<BooleanProperty>("switch0").unwrap();
         assert!(property.value());
@@ -165,7 +168,8 @@ mod tests {
     #[test]
     fn maps_every_switch_to_its_own_property() {
         let device =
-            map_shelly(&probed_device(PLUS_1_ID, &[switch_component(0, true), switch_component(1, false)])).unwrap();
+            map_shelly(&probed_device(PLUS_1_ID, &[switch_component(0, true), switch_component(1, false)]), at())
+                .unwrap();
 
         assert_eq!(device.properties.len(), 3);
         assert!(device.get_property::<BooleanProperty>("switch0").unwrap().value());
@@ -175,7 +179,7 @@ mod tests {
 
     #[test]
     fn returns_none_for_a_device_without_supported_components() {
-        let device = map_shelly(&probed_device(PLUS_1_ID, &[ble_component()]));
+        let device = map_shelly(&probed_device(PLUS_1_ID, &[ble_component()]), at());
 
         assert_eq!(device, None);
     }
@@ -184,7 +188,7 @@ mod tests {
     fn maps_a_device_with_presence_zones_to_a_presence_sensor() {
         let components = [ble_component(), presence_zone_component(200, true), presence_zone_component(201, false)];
 
-        let device = map_shelly(&probed_device("shellypresence-e8f60a7937ec", &components)).unwrap();
+        let device = map_shelly(&probed_device("shellypresence-e8f60a7937ec", &components), at()).unwrap();
 
         assert_eq!(device.r#type, DeviceType::PresenceSensor);
         assert_eq!(device.properties.len(), 3); // 2 zones and connectivity
@@ -193,7 +197,7 @@ mod tests {
 
     #[test]
     fn maps_a_presence_zone_to_a_readonly_boolean_property_with_the_component_key_as_external_id() {
-        let device = map_shelly(&probed_device(PLUS_1_ID, &[presence_zone_component(200, true)])).unwrap();
+        let device = map_shelly(&probed_device(PLUS_1_ID, &[presence_zone_component(200, true)]), at()).unwrap();
 
         let property = device.get_property::<BooleanProperty>("presenceZone200").unwrap();
         assert!(property.value());
@@ -206,7 +210,7 @@ mod tests {
     fn maps_every_presence_zone_to_its_own_property() {
         let components = [presence_zone_component(200, true), presence_zone_component(201, false)];
 
-        let device = map_shelly(&probed_device(PLUS_1_ID, &components)).unwrap();
+        let device = map_shelly(&probed_device(PLUS_1_ID, &components), at()).unwrap();
 
         assert!(device.get_property::<BooleanProperty>("presenceZone200").unwrap().value());
         assert!(!device.get_property::<BooleanProperty>("presenceZone201").unwrap().value());
@@ -220,7 +224,7 @@ mod tests {
     fn maps_a_device_with_a_switch_and_a_presence_zone_to_a_switch_without_the_zone() {
         let components = [presence_zone_component(200, true), switch_component(0, false)];
 
-        let device = map_shelly(&probed_device(PLUS_1_ID, &components)).unwrap();
+        let device = map_shelly(&probed_device(PLUS_1_ID, &components), at()).unwrap();
 
         assert_eq!(device.r#type, DeviceType::Switch);
         assert!(device.get_property::<BooleanProperty>("presenceZone200").is_none());

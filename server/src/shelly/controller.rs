@@ -157,6 +157,7 @@ mod tests {
     use super::*;
     use crate::shelly::map_shelly::map_shelly;
     use crate::shelly::test_support::{PLUS_1_ID, device_address, probed_device, switch_component};
+    use chrono::Utc;
     use mockito::{Matcher, Mock, ServerGuard};
     use serde_json::json;
     use tokio::sync::watch;
@@ -506,7 +507,7 @@ mod tests {
 
     fn switches_device(switch_ids: &[u32]) -> Arc<Device> {
         let components: Vec<String> = switch_ids.iter().map(|id| switch_component(*id, false)).collect();
-        Arc::new(map_shelly(&probed_device(PLUS_1_ID, &components)).unwrap())
+        Arc::new(map_shelly(&probed_device(PLUS_1_ID, &components), Utc::now()).unwrap())
     }
 
     fn control_device(device: Arc<Device>, property: &str, value: Value) -> Command {
