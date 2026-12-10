@@ -11,6 +11,7 @@ use crate::hue::map_remotes::{MapRemotesError, map_remotes};
 use crate::hue::map_rooms::map_rooms;
 use crate::hue::map_zones::{MapZonesError, map_zones};
 use crate::integration::Discovery;
+use chrono::Utc;
 use reqwest::{Client, StatusCode};
 use serde::de::DeserializeOwned;
 use std::collections::{HashMap, HashSet};
@@ -20,6 +21,7 @@ use tracing::{debug, info, instrument, warn};
 #[instrument(skip_all)]
 pub async fn discover(client: &Client, config: &AppConfig) -> Result<Discovery, DiscoverError> {
     info!("Retrieving Hue devices...");
+    let now = Utc::now();
 
     let hue_url = config.hue().url();
     let device_response = fetch_resources::<DeviceGet>(client, hue_url, "device").await?;
@@ -84,7 +86,7 @@ pub async fn discover(client: &Client, config: &AppConfig) -> Result<Discovery, 
     devices.extend(contact_sensors);
 
     // Enrich the devices with connectivity information
-    enrich_devices(zigbee_connectivity_response.data, device_power_response.data, &mut devices);
+    enrich_devices(zigbee_connectivity_response.data, device_power_response.data, &mut devices, now);
 
     if !device_map.is_empty() {
         log_unmapped_devices(&device_map);
@@ -302,7 +304,12 @@ mod tests {
         let app_config = AppConfigBuilder::new().hue_url(server.url()).build();
         let client = new_client(&app_config).unwrap();
 
+        let before = Utc::now();
         let response = discover(&client, &app_config).await?;
+        let after = Utc::now();
+
+        let last_seen = response.devices[0].last_seen.expect("a connected device is seen");
+        assert!(before <= last_seen && last_seen <= after, "got {last_seen}");
 
         let on_property: Box<dyn Property> = Box::new(BooleanProperty::new(
             "on".to_string(),
@@ -454,6 +461,7 @@ mod tests {
                     ("batteryLevel".to_string(), battery_level_property(Some(2))),
                     ("batteryState".to_string(), battery_state_property(Some("low"))),
                 ]),
+                last_seen: Some(last_seen),
                 external_id: None,
                 address: None,
                 controller_id: Some("hue"),
@@ -482,6 +490,7 @@ mod tests {
                     ("batteryLevel".to_string(), battery_level_property(Some(30))),
                     ("batteryState".to_string(), battery_state_property(Some("normal"))),
                 ]),
+                last_seen: Some(last_seen),
                 external_id: None,
                 address: None,
                 controller_id: Some("hue"),
@@ -504,6 +513,7 @@ mod tests {
                     ("batteryLevel".to_string(), battery_level_property(Some(1))),
                     ("batteryState".to_string(), battery_state_property(Some("critical"))),
                 ]),
+                last_seen: None,
                 external_id: None,
                 address: None,
                 controller_id: Some("hue"),
@@ -526,6 +536,7 @@ mod tests {
                     (tampered_last_changed_property.name().to_string(), tampered_last_changed_property),
                     ("connectivity".to_string(), connectivity_property("unknown")),
                 ]),
+                last_seen: None,
                 external_id: None,
                 address: None,
                 controller_id: Some("hue"),

@@ -18,6 +18,7 @@ use crate::integration::{IntegrationError, IntegrationStatus, SharedStatus};
 use crate::sse;
 use crate::sse::{Config, ServerSentEvent};
 use crate::store::StoreSnapshot;
+use chrono::Utc;
 use reqwest::Client;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -137,67 +138,68 @@ async fn handle_changed_property(
     pending_writes: Arc<PendingWrites>,
     store_rx: &WatchReceiver<StoreSnapshot>,
 ) {
+    let at = Utc::now();
     match property {
         ChangedProperty::Light(property) => {
             let initiated_by = light_initiated_by(&property, &pending_writes, store_rx);
             debug!(light_id = property.id, ?initiated_by, "Light changed");
-            for event in map_light_changed_property(property, initiated_by) {
+            for event in map_light_changed_property(property, initiated_by, at) {
                 tx.send(event).await.unwrap_or_else(|e| {
                     warn!("⚠️ Unable to send changed light event: {}", e);
                 });
             }
         }
         ChangedProperty::Motion(property) => {
-            for event in map_motion_sensors_changed(property) {
+            for event in map_motion_sensors_changed(property, at) {
                 tx.send(event).await.unwrap_or_else(|e| {
                     warn!("⚠️ Unable to send changed motion sensor event: {}", e);
                 });
             }
         }
         ChangedProperty::LightLevel(property) => {
-            for event in map_light_level_changed(property) {
+            for event in map_light_level_changed(property, at) {
                 tx.send(event).await.unwrap_or_else(|e| {
                     warn!("⚠️ Unable to send changed light level event: {}", e);
                 });
             }
         }
         ChangedProperty::Button(property) => {
-            for event in map_remote_changed(property) {
+            for event in map_remote_changed(property, at) {
                 tx.send(event).await.unwrap_or_else(|e| {
                     warn!("⚠️ Unable to send changed button event: {}", e);
                 });
             }
         }
         ChangedProperty::ZigbeeConnectivity(property) => {
-            for event in map_connectivity_changed(property) {
+            for event in map_connectivity_changed(property, at) {
                 tx.send(event).await.unwrap_or_else(|e| {
                     warn!("⚠️ Unable to send changed connectivity event: {}", e);
                 });
             }
         }
         ChangedProperty::DevicePower(property) => {
-            for event in map_device_power_changed(property) {
+            for event in map_device_power_changed(property, at) {
                 tx.send(event).await.unwrap_or_else(|e| {
                     warn!("⚠️ Unable to send changed device power event: {}", e);
                 });
             }
         }
         ChangedProperty::Temperature(property) => {
-            for event in map_temperature_changed(property) {
+            for event in map_temperature_changed(property, at) {
                 tx.send(event).await.unwrap_or_else(|e| {
                     warn!("⚠️ Unable to send changed temperature event: {}", e);
                 });
             }
         }
         ChangedProperty::Contact(property) => {
-            for event in map_contact_sensors_changed(property) {
+            for event in map_contact_sensors_changed(property, at) {
                 tx.send(event).await.unwrap_or_else(|e| {
                     warn!("⚠️ Unable to send change contact sensor event: {}", e);
                 });
             }
         }
         ChangedProperty::Tamper(property) => {
-            for event in map_tamper_changed(property) {
+            for event in map_tamper_changed(property, at) {
                 tx.send(event).await.unwrap_or_else(|e| {
                     warn!("⚠️ Unable to send changed tamper event: {}", e);
                 });
@@ -231,8 +233,8 @@ fn light_initiated_by(
     pending_writes: &PendingWrites,
     store_rx: &WatchReceiver<StoreSnapshot>,
 ) -> InitiatedBy {
-    if pending_writes.confirm(change, Instant::now()) {
-        return InitiatedBy::Hearth;
+    if let Some(dispatch_id) = pending_writes.confirm(change, Instant::now()) {
+        return InitiatedBy::Hearth(dispatch_id);
     }
 
     let snapshot = store_rx.borrow().clone(); // Cheap: clones the Arcs
@@ -256,6 +258,7 @@ fn describe(result: Result<(), JoinError>) -> &'static str {
 mod tests {
     use super::*;
     use crate::domain::Device;
+    use crate::domain::DispatchId;
     use crate::domain::property::CartesianCoordinate;
     use crate::hue::domain::LightRequest;
     use crate::test_support::DeviceBuilder;
@@ -286,13 +289,14 @@ mod tests {
 
     #[test]
     fn light_initiated_by_recognizes_an_echo_of_a_hearth_write() {
+        let dispatch_id = DispatchId::new();
         let pending_writes = PendingWrites::default();
         let request = LightRequest::new(None, None, None, Some(CartesianCoordinate::new(0.5, 0.4)), None);
-        pending_writes.record(LIGHT_ID, &request, Instant::now());
+        pending_writes.record(dispatch_id, LIGHT_ID, &request, Instant::now());
 
         assert_eq!(
             light_initiated_by(&color_changed(0.5, 0.4), &pending_writes, &store_rx(device())),
-            InitiatedBy::Hearth
+            InitiatedBy::Hearth(dispatch_id)
         );
     }
 

@@ -1,6 +1,7 @@
 use crate::domain::InitiatedBy;
 use crate::domain::property::{Property, PropertyError};
 use crate::store::DeviceMap;
+use chrono::{DateTime, Utc};
 use std::any::type_name;
 use std::sync::Arc;
 use thiserror::Error;
@@ -12,6 +13,8 @@ pub(crate) fn reduce_property_changed_event<F, T>(
     device_id: &str,
     property_id: &str,
     initiated_by: InitiatedBy,
+    at: DateTime<Utc>,
+    device_reached: bool,
     set_value: F,
 ) -> Result<bool, ReducerError>
 where
@@ -51,6 +54,7 @@ where
 
     let changed = !previous_property.eq_dyn(downcast_property);
     if changed {
+        downcast_property.set_changed_at(at);
         info!(
             device_id,
             ?initiated_by,
@@ -60,6 +64,10 @@ where
             property.value_string(),
             previous_value
         );
+    }
+
+    if device_reached {
+        new_device.last_seen = Some(at);
     }
 
     devices.insert(device_id.to_string(), Arc::new(new_device));
@@ -81,6 +89,7 @@ pub enum ReducerError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::DispatchId;
     use crate::domain::property::{BooleanProperty, NumberProperty};
     use crate::test_support::DeviceBuilder;
     use std::collections::HashMap;
@@ -95,6 +104,18 @@ mod tests {
         HashMap::from([(DEVICE_ID.to_string(), Arc::new(device))])
     }
 
+    fn at() -> DateTime<Utc> {
+        "2026-12-07T21:00:00Z".parse().unwrap()
+    }
+
+    fn later() -> DateTime<Utc> {
+        "2026-12-07T22:00:00Z".parse().unwrap()
+    }
+
+    fn changed_at(devices: &DeviceMap) -> Option<DateTime<Utc>> {
+        devices[DEVICE_ID].properties["on"].changed_at()
+    }
+
     #[test]
     fn reduce_returns_error_if_the_device_is_unknown() {
         let mut devices = create_devices();
@@ -102,7 +123,9 @@ mod tests {
             &mut devices,
             "unknown",
             "on",
-            InitiatedBy::Hearth,
+            InitiatedBy::Hearth(DispatchId::new()),
+            at(),
+            false,
             |_: &mut BooleanProperty| Ok(()),
         );
 
@@ -117,7 +140,9 @@ mod tests {
             &mut devices,
             DEVICE_ID,
             "unknown",
-            InitiatedBy::Hearth,
+            InitiatedBy::Hearth(DispatchId::new()),
+            at(),
+            false,
             |_: &mut BooleanProperty| Ok(()),
         );
 
@@ -135,7 +160,9 @@ mod tests {
             &mut devices,
             DEVICE_ID,
             "on",
-            InitiatedBy::Hearth,
+            InitiatedBy::Hearth(DispatchId::new()),
+            at(),
+            false,
             |_: &mut NumberProperty| Ok(()),
         );
 
@@ -157,7 +184,9 @@ mod tests {
             &mut devices,
             DEVICE_ID,
             "on",
-            InitiatedBy::Hearth,
+            InitiatedBy::Hearth(DispatchId::new()),
+            at(),
+            false,
             |_: &mut BooleanProperty| Err(PropertyError::ReadOnly),
         );
 
@@ -167,13 +196,16 @@ mod tests {
 
     #[test]
     fn reduce_returns_false_for_a_duplicate_value() {
+        let dispatch_id = DispatchId::new();
         let mut devices = create_devices(); // property "on" starts at false
 
         let first = reduce_property_changed_event(
             &mut devices,
             DEVICE_ID,
             "on",
-            InitiatedBy::Hearth,
+            InitiatedBy::Hearth(dispatch_id),
+            at(),
+            false,
             |p: &mut BooleanProperty| p.set_value(true),
         );
         assert_eq!(first, Ok(true), "the first update to a new value must report a change");
@@ -182,9 +214,103 @@ mod tests {
             &mut devices,
             DEVICE_ID,
             "on",
-            InitiatedBy::Hearth,
+            InitiatedBy::Hearth(dispatch_id),
+            at(),
+            false,
             |p: &mut BooleanProperty| p.set_value(true),
         );
         assert_eq!(duplicate, Ok(false), "re-applying the same value must not report a change");
+    }
+
+    #[test]
+    fn reduce_sets_last_seen_for_a_duplicate_value() {
+        let mut devices = create_devices(); // property "on" starts at false
+
+        let result = reduce_property_changed_event(
+            &mut devices,
+            DEVICE_ID,
+            "on",
+            InitiatedBy::External,
+            at(),
+            true,
+            |p: &mut BooleanProperty| p.set_value(false),
+        );
+
+        assert_eq!(result, Ok(false));
+        assert_eq!(devices[DEVICE_ID].last_seen, Some(at()));
+    }
+
+    #[test]
+    fn reduce_keeps_last_seen_when_the_device_was_not_reached() {
+        let mut devices = create_devices();
+        reduce_property_changed_event(
+            &mut devices,
+            DEVICE_ID,
+            "on",
+            InitiatedBy::External,
+            at(),
+            true,
+            |p: &mut BooleanProperty| p.set_value(true),
+        )
+        .unwrap();
+
+        let result = reduce_property_changed_event(
+            &mut devices,
+            DEVICE_ID,
+            "on",
+            InitiatedBy::External,
+            later(),
+            false,
+            |p: &mut BooleanProperty| p.set_value(false),
+        );
+
+        assert_eq!(result, Ok(true));
+        assert_eq!(devices[DEVICE_ID].last_seen, Some(at()));
+    }
+
+    #[test]
+    fn reduce_sets_changed_at_when_the_value_changes_even_if_the_device_was_not_reached() {
+        let mut devices = create_devices(); // property "on" starts at false
+
+        let result = reduce_property_changed_event(
+            &mut devices,
+            DEVICE_ID,
+            "on",
+            InitiatedBy::External,
+            at(),
+            false,
+            |p: &mut BooleanProperty| p.set_value(true),
+        );
+
+        assert_eq!(result, Ok(true));
+        assert_eq!(changed_at(&devices), Some(at()));
+    }
+
+    #[test]
+    fn reduce_keeps_changed_at_for_a_duplicate_value() {
+        let mut devices = create_devices(); // property "on" starts at false
+        reduce_property_changed_event(
+            &mut devices,
+            DEVICE_ID,
+            "on",
+            InitiatedBy::External,
+            at(),
+            true,
+            |p: &mut BooleanProperty| p.set_value(true),
+        )
+        .unwrap();
+
+        let result = reduce_property_changed_event(
+            &mut devices,
+            DEVICE_ID,
+            "on",
+            InitiatedBy::External,
+            later(),
+            true,
+            |p: &mut BooleanProperty| p.set_value(true),
+        );
+
+        assert_eq!(result, Ok(false));
+        assert_eq!(changed_at(&devices), Some(at()));
     }
 }

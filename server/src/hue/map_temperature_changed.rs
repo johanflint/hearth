@@ -1,8 +1,9 @@
 use crate::domain::property::PropertyLocator;
 use crate::domain::{Event, InitiatedBy, Number};
 use crate::hue::domain::TemperatureChanged;
+use chrono::{DateTime, Utc};
 
-pub fn map_temperature_changed(property: TemperatureChanged) -> Vec<Event> {
+pub fn map_temperature_changed(property: TemperatureChanged, at: DateTime<Utc>) -> Vec<Event> {
     let Some(report) = property.temperature.and_then(|t| t.temperature_report) else {
         return vec![];
     };
@@ -13,12 +14,16 @@ pub fn map_temperature_changed(property: TemperatureChanged) -> Vec<Event> {
             property_id: PropertyLocator::Name("temperature".to_string()),
             value: Some(Number::Float(report.temperature)),
             initiated_by: InitiatedBy::External,
+            at,
+            device_reached: true,
         },
         Event::DateTimePropertyChanged {
             device_id: property.owner.rid.to_string(),
             property_id: PropertyLocator::Name("temperatureLastChanged".to_string()),
             value: Some(report.changed),
             initiated_by: InitiatedBy::External,
+            at,
+            device_reached: true,
         },
     ]
 }
@@ -29,6 +34,10 @@ mod tests {
     use crate::hue::domain::{HueOwner, Temperature, TemperatureReport};
     use chrono::{TimeZone, Utc};
 
+    fn at() -> DateTime<Utc> {
+        "2026-12-07T21:00:00Z".parse().unwrap()
+    }
+
     fn owner() -> HueOwner {
         HueOwner { rid: "dbe91174-8fe5-4309-b7d7-3f15ec1e57d3".to_string(), rtype: "device".to_string() }
     }
@@ -37,7 +46,7 @@ mod tests {
     fn returns_no_events_when_the_temperature_did_not_change() {
         let property = TemperatureChanged { id: "42".to_string(), owner: owner(), temperature: None };
 
-        assert!(map_temperature_changed(property).is_empty());
+        assert!(map_temperature_changed(property, at()).is_empty());
     }
 
     #[test]
@@ -48,7 +57,7 @@ mod tests {
             temperature: Some(Temperature { temperature_report: None }),
         };
 
-        assert!(map_temperature_changed(property).is_empty());
+        assert!(map_temperature_changed(property, at()).is_empty());
     }
 
     #[test]
@@ -62,7 +71,7 @@ mod tests {
             }),
         };
 
-        let events = map_temperature_changed(property);
+        let events = map_temperature_changed(property, at());
 
         assert_eq!(
             events,
@@ -72,12 +81,16 @@ mod tests {
                     property_id: PropertyLocator::Name("temperature".to_string()),
                     value: Some(Number::Float(21.5)),
                     initiated_by: InitiatedBy::External,
+                    at: at(),
+                    device_reached: true,
                 },
                 Event::DateTimePropertyChanged {
                     device_id: owner().rid,
                     property_id: PropertyLocator::Name("temperatureLastChanged".to_string()),
                     value: Some(changed),
                     initiated_by: InitiatedBy::External,
+                    at: at(),
+                    device_reached: true,
                 },
             ]
         );

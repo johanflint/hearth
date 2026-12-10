@@ -3,7 +3,7 @@ use crate::claim_registry::ClaimOrigin;
 use crate::domain::InitiatedBy;
 use crate::domain::property::{BooleanProperty, PropertyType};
 use crate::execute_flows::{FlowRunEnvironment, execute_flows};
-use crate::flow_engine::VersionedFlow;
+use crate::flow_engine::{FlowTrigger, VersionedFlow};
 use crate::flow_registry::FlowRegistry;
 use crate::preset_registry::PresetRegistry;
 use crate::scheduler::SchedulerCommand;
@@ -30,7 +30,7 @@ pub async fn store_listener(
             flows,
             update.snapshot,
             preset_registry.clone(),
-            update.changed,
+            FlowTrigger::StoreChange(update.changed),
             scheduler_tx.clone(),
             &environment,
         )
@@ -49,8 +49,8 @@ fn update_claim(snapshot: &StoreSnapshot, change: &PropertyChange) {
     }
 
     match change.initiated_by {
-        InitiatedBy::Hearth => return, // Hearth's writes carry their own claim, it's applied before they are sent
-        InitiatedBy::Device => return, // Nobody changed the device
+        InitiatedBy::Hearth(_) => return, // Hearth's writes carry their own claim, it's applied before they are sent
+        InitiatedBy::Device => return,    // Nobody changed the device
         InitiatedBy::External => {}
     }
 
@@ -68,6 +68,7 @@ mod tests {
     use super::*;
     use crate::claim_registry::AuthorizeError;
     use crate::domain::Device;
+    use crate::domain::DispatchId;
     use crate::test_support::DeviceBuilder;
     use std::collections::HashMap;
 
@@ -101,7 +102,7 @@ mod tests {
     #[test]
     fn update_claim_ignores_a_change_made_by_hearth() {
         let device = DeviceBuilder::new("ignores_hearth").with_boolean_property("on", true).build();
-        update_claim(&snapshot(device.clone()), &change(&device.id, InitiatedBy::Hearth));
+        update_claim(&snapshot(device.clone()), &change(&device.id, InitiatedBy::Hearth(DispatchId::new())));
 
         assert_eq!(claimed_by(&device), None);
     }
@@ -120,7 +121,7 @@ mod tests {
         claim_registry::claim(&device, ClaimOrigin::Flows(vec!["flow".to_string()])).unwrap();
 
         let off = DeviceBuilder::new("keeps_hearth_off").with_boolean_property("on", false).build();
-        update_claim(&snapshot(off), &change("keeps_hearth_off", InitiatedBy::Hearth));
+        update_claim(&snapshot(off), &change("keeps_hearth_off", InitiatedBy::Hearth(DispatchId::new())));
 
         assert_eq!(claimed_by(&device), Some(ClaimOrigin::Flows(vec!["flow".to_string()])));
     }

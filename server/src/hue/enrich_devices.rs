@@ -2,6 +2,7 @@ use crate::domain::property::{EnumProperty, NumberProperty, Property, PropertyTy
 use crate::domain::{BatteryState, Connectivity, Device};
 use crate::hue::connectivity::map_connectivity_status;
 use crate::hue::domain::{DevicePowerGet, ZigbeeConnectivityGet};
+use chrono::{DateTime, Utc};
 use std::collections::HashMap;
 use strum::IntoEnumIterator;
 
@@ -9,6 +10,7 @@ pub fn enrich_devices(
     connectivity_list: Vec<ZigbeeConnectivityGet>,
     device_power_list: Vec<DevicePowerGet>,
     devices: &mut Vec<Device>,
+    now: DateTime<Utc>,
 ) {
     let connectivity_map: HashMap<String, Connectivity> =
         connectivity_list.into_iter().map(|c| (c.owner.rid, map_connectivity_status(&c.status))).collect();
@@ -16,13 +18,16 @@ pub fn enrich_devices(
         device_power_list.into_iter().map(|p| (p.owner.rid.clone(), p)).collect();
 
     for device in devices {
-        enrich_connectivity(device, &connectivity_map);
+        enrich_connectivity(device, &connectivity_map, now);
         enrich_device_power(device, &device_power_map);
     }
 }
 
-fn enrich_connectivity(device: &mut Device, connectivity_map: &HashMap<String, Connectivity>) {
+fn enrich_connectivity(device: &mut Device, connectivity_map: &HashMap<String, Connectivity>, now: DateTime<Utc>) {
     let status = connectivity_map.get(&device.id).unwrap_or(&Connectivity::Unknown);
+    // The bridge also lists devices it lost contact with, so only the connectivity status proves contact
+    device.last_seen = status.proves_contact().then_some(now);
+
     let allowed_values: Vec<String> = Connectivity::iter().map(|c| c.to_string()).collect();
 
     let connectivity_property = Box::new(
@@ -86,7 +91,7 @@ mod tests {
             status: "connected".to_string(),
         }];
 
-        enrich_devices(connectivity_list, vec![], &mut devices);
+        enrich_devices(connectivity_list, vec![], &mut devices, now());
 
         let property =
             devices[0].properties.get("connectivity").unwrap().as_any().downcast_ref::<EnumProperty>().unwrap();
@@ -102,11 +107,50 @@ mod tests {
         let device = DeviceBuilder::new("device").build();
         let mut devices = vec![device];
 
-        enrich_devices(vec![], vec![], &mut devices);
+        enrich_devices(vec![], vec![], &mut devices, now());
 
         let property =
             devices[0].properties.get("connectivity").unwrap().as_any().downcast_ref::<EnumProperty>().unwrap();
         assert_eq!(property.value(), Some("unknown"));
+    }
+
+    #[test]
+    fn enrich_devices_sets_last_seen_when_the_device_is_connected() {
+        let mut devices = vec![DeviceBuilder::new("device").build()];
+
+        enrich_devices(vec![connectivity("connected")], vec![], &mut devices, now());
+
+        assert_eq!(devices[0].last_seen, Some(now()));
+    }
+
+    #[test]
+    fn enrich_devices_leaves_last_seen_empty_when_the_device_is_disconnected() {
+        let mut devices = vec![DeviceBuilder::new("device").build()];
+
+        enrich_devices(vec![connectivity("disconnected")], vec![], &mut devices, now());
+
+        assert_eq!(devices[0].last_seen, None);
+    }
+
+    #[test]
+    fn enrich_devices_leaves_last_seen_empty_when_no_connectivity_resource_matches() {
+        let mut devices = vec![DeviceBuilder::new("device").build()];
+
+        enrich_devices(vec![], vec![], &mut devices, now());
+
+        assert_eq!(devices[0].last_seen, None);
+    }
+
+    fn now() -> DateTime<Utc> {
+        "2026-12-07T21:00:00Z".parse().unwrap()
+    }
+
+    fn connectivity(status: &str) -> ZigbeeConnectivityGet {
+        ZigbeeConnectivityGet {
+            id: "connectivity".to_string(),
+            owner: HueOwner { rid: "device".to_string(), rtype: "device".to_string() },
+            status: status.to_string(),
+        }
     }
 
     #[test]
@@ -119,7 +163,7 @@ mod tests {
             power_state: PowerState { battery_level: Some(76), battery_state: Some("low".to_string()) },
         }];
 
-        enrich_devices(vec![], device_power_list, &mut devices);
+        enrich_devices(vec![], device_power_list, &mut devices, now());
 
         let battery_level =
             devices[0].properties.get("batteryLevel").unwrap().as_any().downcast_ref::<NumberProperty>().unwrap();
@@ -144,7 +188,7 @@ mod tests {
             power_state: PowerState { battery_level: None, battery_state: None },
         }];
 
-        enrich_devices(vec![], device_power_list, &mut devices);
+        enrich_devices(vec![], device_power_list, &mut devices, now());
 
         let battery_level =
             devices[0].properties.get("batteryLevel").unwrap().as_any().downcast_ref::<NumberProperty>().unwrap();
@@ -160,7 +204,7 @@ mod tests {
         let device = DeviceBuilder::new("device").build();
         let mut devices = vec![device];
 
-        enrich_devices(vec![], vec![], &mut devices);
+        enrich_devices(vec![], vec![], &mut devices, now());
 
         assert!(devices[0].properties.get("batteryLevel").is_none());
         assert!(devices[0].properties.get("batteryState").is_none());

@@ -2,7 +2,7 @@
 name = "hearth"
 version = "0.6.0"
 edition = "2024"
-rust-version = "1.90.0"
+rust-version = "1.100.1"
 
 [dependencies]
 rusqlite = { version = "0.40.1", features = ["bundled", "serde_json"] }

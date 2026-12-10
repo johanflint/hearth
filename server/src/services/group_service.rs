@@ -263,7 +263,8 @@ mod tests {
     }
 
     fn service(rx: Receiver<StoreSnapshot>) -> GroupService {
-        let database = Database::open(Path::new(":memory:")).expect("failed to open in-memory database");
+        let database = Database::open(Path::new(":memory:"), crate::database::MIGRATIONS)
+            .expect("failed to open in-memory database");
         let (store_tx, _store_rx) = mpsc::channel(1);
         GroupService::new(rx, Arc::new(GroupRepository::new(database)), Arc::new(FlowRegistry::new(vec![])), store_tx)
     }
@@ -281,7 +282,8 @@ mod tests {
     }
 
     fn create_service_with_flows(snapshot: StoreSnapshot, flows: Vec<VersionedFlow>) -> Fixture {
-        let database = Database::open(Path::new(":memory:")).expect("failed to open in-memory database");
+        let database = Database::open(Path::new(":memory:"), crate::database::MIGRATIONS)
+            .expect("failed to open in-memory database");
         let group_repository = Arc::new(GroupRepository::new(database));
         let (store_tx, store_rx) = mpsc::channel(8);
         let (_tx, rx) = watch::channel(snapshot);
@@ -292,7 +294,8 @@ mod tests {
 
     /// A service whose `groups` table is gone, so every database call fails
     async fn create_service_with_broken_database(snapshot: StoreSnapshot) -> (GroupService, mpsc::Receiver<Event>) {
-        let database = Database::open(Path::new(":memory:")).expect("failed to open in-memory database");
+        let database = Database::open(Path::new(":memory:"), crate::database::MIGRATIONS)
+            .expect("failed to open in-memory database");
         let (store_tx, store_rx) = mpsc::channel(8);
         let (_tx, rx) = watch::channel(snapshot);
         let flow_registry = Arc::new(FlowRegistry::new(vec![]));

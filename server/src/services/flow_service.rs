@@ -360,7 +360,8 @@ mod tests {
         presets: Vec<VersionedPreset>,
         snapshot: StoreSnapshot,
     ) -> Fixture {
-        let database = Database::open(Path::new(":memory:")).expect("failed to open in-memory database");
+        let database = Database::open(Path::new(":memory:"), crate::database::MIGRATIONS)
+            .expect("failed to open in-memory database");
         let flow_repository = Arc::new(FlowRepository::new(database));
         let flow_registry = Arc::new(flow_registry);
         let preset_registry = Arc::new(PresetRegistry::new(presets));

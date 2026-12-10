@@ -38,6 +38,7 @@ mod cli;
 mod core_tasks;
 mod database;
 mod domain;
+mod event_log;
 mod execute_flows;
 mod extensions;
 mod flow_engine;
@@ -109,8 +110,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         None
     };
 
-    let database = Database::open(Path::new(config.db().file_name()))?;
+    let database = Database::open(Path::new(config.db().file_name()), database::MIGRATIONS)?;
     info!("✅  Started database");
+
+    let event_log_database = Database::open(Path::new(config.db().event_log_file_name()), event_log::MIGRATIONS)?;
+    let event_log = event_log::spawn(event_log_database, config.db().event_log_retention());
+    info!("✅  Started event log");
 
     let flow_repository = Arc::new(FlowRepository::new(database.clone()));
     let flows = flow_loader::load_flows_from_repository(&flow_repository).await?;
@@ -127,7 +132,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let groups = group_repository.list().await?.into_iter().map(Group::from).collect();
     let zone_repository = Arc::new(ZoneRepository::new(database.clone()));
     let zones = zone_repository.list().await?.into_iter().map(Zone::from).collect();
-    let (mut store, store_reactive_rx) = Store::new(rx, groups, zones);
+    let (mut store, store_reactive_rx) = Store::new(rx, groups, zones, event_log.clone());
 
     let mdns_browser = mdns_browser.as_ref();
     let integrations = enabled_only(integrations(config.clone(), store.notifier(), mdns_browser, mqtt_service)?);
@@ -147,6 +152,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let preset_registry_clone = preset_registry.clone();
     let flow_run_environment = FlowRunEnvironment {
         flow_run_reporter: flow_run_reporter.clone(),
+        event_log,
         geo_location: config.geo_location().clone(),
         timezone: config.timezone(),
     };

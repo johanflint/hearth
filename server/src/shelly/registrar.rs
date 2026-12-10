@@ -2,6 +2,7 @@ use crate::domain::{Device, Event};
 use crate::shelly::map_shelly::map_shelly;
 use crate::shelly::prober::ProbedDeviceMap;
 use crate::shelly::take_new::take_new;
+use chrono::Utc;
 use std::collections::HashSet;
 use tokio::sync::mpsc;
 use tokio::sync::watch::Receiver as WatchReceiver;
@@ -13,10 +14,11 @@ pub fn register_probed_devices(mut probed_rx: WatchReceiver<ProbedDeviceMap>, tx
         let mut seen = HashSet::new();
         loop {
             let probed_devices = take_new(&probed_rx.borrow_and_update(), &mut seen);
+            let now = Utc::now();
             let devices: Vec<Device> = probed_devices
                 .iter()
                 .filter_map(|probed| {
-                    let device = map_shelly(probed);
+                    let device = map_shelly(probed, now);
                     if device.is_none() {
                         debug!("Ignoring probed device '{}' as it is not supported", probed.info.id);
                     }

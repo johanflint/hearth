@@ -5,3 +5,6 @@ config.local.json5
 hearth.db
 hearth.db-shm
 hearth.db-wal
+events.db
+events.db-shm
+events.db-wal

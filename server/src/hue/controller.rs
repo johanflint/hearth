@@ -2,7 +2,9 @@ use crate::app_config::AppConfig;
 use crate::domain::property::{
     BooleanProperty, ColorProperty, NumberProperty, Property, PropertyError, PropertyType, ValidatedValue,
 };
-use crate::domain::{Color, Command, Controller, Device, DeviceType, Group, Zone};
+use crate::domain::{
+    Color, Command, CommandFailure, Controller, Device, DeviceType, DispatchId, FailureReason, Group, Zone,
+};
 use crate::domain::{Number, Value};
 use crate::extensions::unsigned_ints_ext::MirekConversions;
 use crate::flow_engine::property_command::ResolvedPropertyCommand;
@@ -13,7 +15,7 @@ use crate::metrics::Metric;
 use async_trait::async_trait;
 use humantime_serde::re::humantime::format_duration;
 use metrics::counter;
-use reqwest::Client;
+use reqwest::{Client, StatusCode};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -38,18 +40,22 @@ impl Controller for HueController {
     }
 
     #[instrument(skip_all)]
-    async fn execute(&self, command: Command) {
+    async fn execute(&self, dispatch_id: DispatchId, command: Command) -> Result<(), Vec<CommandFailure>> {
         match command {
             Command::ControlDevice { device, property } => match device.r#type {
-                DeviceType::Light => self.control_device_light(device, property).await,
+                DeviceType::Light => self.control_device_light(device, property, dispatch_id).await,
                 DeviceType::MotionSensor => self.control_device_motion_sensor(device, property).await,
-                DeviceType::Remote => {}
-                DeviceType::ContactSensor => {}
-                DeviceType::Switch => {} // Doesn't exist for Hue
-                DeviceType::PresenceSensor => {}
+                DeviceType::Remote => Ok(()),
+                DeviceType::ContactSensor => Ok(()),
+                DeviceType::Switch => Ok(()), // Doesn't exist for Hue
+                DeviceType::PresenceSensor => Ok(()),
             },
-            Command::ControlGroup { group, devices, property } => self.control_group(&group, &devices, &property).await,
-            Command::ControlZone { zone, devices, property } => self.control_zone(&zone, &devices, &property).await,
+            Command::ControlGroup { group, devices, property } => {
+                self.control_group(&group, &devices, &property, dispatch_id).await
+            }
+            Command::ControlZone { zone, devices, property } => {
+                self.control_zone(&zone, &devices, &property, dispatch_id).await
+            }
         }
     }
 }
@@ -106,7 +112,7 @@ impl HueController {
                     }
                     ValidatedValue::Clamped(value, PropertyError::ValueTooLarge) => {
                         #[rustfmt::skip]
-                        warn!(device_id = device.id, ?brightness_property, "🔆 Brightness value of '{}%' is too large, clamped to the maximim valid value of '{}%'", brightness, value);
+                        warn!(device_id = device.id, ?brightness_property, "🔆 Brightness value of '{}%' is too large, clamped to the maximum valid value of '{}%'", brightness, value);
                         value.as_f64()
                     }
                     ValidatedValue::Clamped(value, error) => {
@@ -138,7 +144,7 @@ impl HueController {
                         }
                         ValidatedValue::Clamped(value, PropertyError::ValueTooLarge) => {
                             #[rustfmt::skip]
-                            warn!(device_id = device.id, ?color_temperature_property, "🌈 Color temperature value of '{}K' is too large, clamped to the maximim valid value of '{}K'", color_temperature, value);
+                            warn!(device_id = device.id, ?color_temperature_property, "🌈 Color temperature value of '{}K' is too large, clamped to the maximum valid value of '{}K'", color_temperature, value);
                             value.as_u64()
                         }
                         ValidatedValue::Clamped(value, error) => {
@@ -172,11 +178,16 @@ impl HueController {
         Some((light_id.to_string(), LightRequest::new(on, brightness, color_temperature, color, transition)))
     }
 
-    async fn control_device_light(&self, device: Arc<Device>, property: Arc<HashMap<String, ResolvedPropertyCommand>>) {
+    async fn control_device_light(
+        &self,
+        device: Arc<Device>,
+        property: Arc<HashMap<String, ResolvedPropertyCommand>>,
+        dispatch_id: DispatchId,
+    ) -> Result<(), Vec<CommandFailure>> {
         let Some((light_id, request)) = Self::light_request(&device, &property) else {
-            return;
+            return Ok(());
         };
-        self.send_light_request(&device, &light_id, &request).await;
+        self.send_light_request(&device, &light_id, &request, dispatch_id).await.map_err(|failure| vec![failure])
     }
 
     async fn control_group(
@@ -184,14 +195,15 @@ impl HueController {
         group: &Group,
         devices: &[Arc<Device>],
         property: &HashMap<String, ResolvedPropertyCommand>,
-    ) {
+        dispatch_id: DispatchId,
+    ) -> Result<(), Vec<CommandFailure>> {
         let target = GroupedLightTarget {
             kind: "group",
             id: &group.id,
             name: &group.name,
             grouped_light_id: group.external_id.as_deref(),
         };
-        self.control_grouped_light(&target, devices, property).await;
+        self.control_grouped_light(&target, devices, property, dispatch_id).await
     }
 
     async fn control_zone(
@@ -199,14 +211,15 @@ impl HueController {
         zone: &Zone,
         devices: &[Arc<Device>],
         property: &HashMap<String, ResolvedPropertyCommand>,
-    ) {
+        dispatch_id: DispatchId,
+    ) -> Result<(), Vec<CommandFailure>> {
         let target = GroupedLightTarget {
             kind: "zone",
             id: &zone.id,
             name: &zone.name,
             grouped_light_id: zone.external_id.as_deref(),
         };
-        self.control_grouped_light(&target, devices, property).await;
+        self.control_grouped_light(&target, devices, property, dispatch_id).await
     }
 
     async fn control_grouped_light(
@@ -214,7 +227,8 @@ impl HueController {
         target: &GroupedLightTarget<'_>,
         devices: &[Arc<Device>],
         property: &HashMap<String, ResolvedPropertyCommand>,
-    ) {
+        dispatch_id: DispatchId,
+    ) -> Result<(), Vec<CommandFailure>> {
         // A light that can't be controlled is skipped, the same as when it is controlled on its own
         let mut light_writes = Vec::new();
         for device in devices {
@@ -223,25 +237,25 @@ impl HueController {
             }
         }
 
-        let Some(first) = light_writes.first() else { return };
+        let Some(first) = light_writes.first() else { return Ok(()) };
 
         let Some(grouped_light_id) = target.grouped_light_id else {
-            return self.control_lights_separately(&light_writes).await;
+            return self.control_lights_separately(&light_writes, dispatch_id).await;
         };
 
         // The grouped light would also control the lights that were skipped
         if light_writes.len() != devices.len() {
-            return self.control_lights_separately(&light_writes).await;
+            return self.control_lights_separately(&light_writes, dispatch_id).await;
         }
 
         // Clamping and gamut are per light, so the requests can differ even though the properties are the same
         if light_writes.iter().any(|light_write| light_write.request != first.request) {
-            return self.control_lights_separately(&light_writes).await;
+            return self.control_lights_separately(&light_writes, dispatch_id).await;
         }
 
         let now = Instant::now();
         for light_write in &light_writes {
-            self.pending_writes.record(&light_write.light_id, &first.request, now);
+            self.pending_writes.record(dispatch_id, &light_write.light_id, &first.request, now);
         }
 
         info!(
@@ -253,35 +267,56 @@ impl HueController {
             devices.len()
         );
         let url = format!("{}/clip/v2/resource/grouped_light/{}", self.config.hue().url(), grouped_light_id);
-        self.send_request(&first.request, &url, &first.device, target.kind).await;
+        // The grouped light controls every light, so they all failed
+        self.send_request(&first.request, &url, &first.device, target.kind).await.map_err(|failure| {
+            light_writes
+                .iter()
+                .map(|light_write| CommandFailure { device_id: light_write.device.id.clone(), ..failure.clone() })
+                .collect()
+        })
     }
 
-    async fn control_lights_separately(&self, light_writes: &[LightWrite]) {
+    async fn control_lights_separately(
+        &self,
+        light_writes: &[LightWrite],
+        dispatch_id: DispatchId,
+    ) -> Result<(), Vec<CommandFailure>> {
+        let mut failures = Vec::new();
         for light_write in light_writes {
-            self.send_light_request(&light_write.device, &light_write.light_id, &light_write.request).await;
+            let result = self
+                .send_light_request(&light_write.device, &light_write.light_id, &light_write.request, dispatch_id)
+                .await;
+            failures.extend(result.err());
         }
+        if failures.is_empty() { Ok(()) } else { Err(failures) }
     }
 
-    async fn send_light_request(&self, device: &Device, light_id: &str, request: &LightRequest) {
-        self.pending_writes.record(light_id, request, Instant::now());
+    async fn send_light_request(
+        &self,
+        device: &Device,
+        light_id: &str,
+        request: &LightRequest,
+        dispatch_id: DispatchId,
+    ) -> Result<(), CommandFailure> {
+        self.pending_writes.record(dispatch_id, light_id, request, Instant::now());
 
         let url = format!("{}/clip/v2/resource/light/{}", self.config.hue().url(), light_id);
-        self.send_request(request, &url, device, "light").await;
+        self.send_request(request, &url, device, "light").await
     }
 
     async fn control_device_motion_sensor(
         &self,
         device: Arc<Device>,
         property: Arc<HashMap<String, ResolvedPropertyCommand>>,
-    ) {
+    ) -> Result<(), Vec<CommandFailure>> {
         let Some(motion_property) = device.get_property_of_type::<BooleanProperty>(PropertyType::Motion) else {
             warn!(device_id = device.id, "⚠️ Motion sensor has no motion property");
-            return;
+            return Ok(());
         };
 
         let Some(motion_sensor_id) = motion_property.external_id() else {
             warn!(device_id = device.id, "⚠️ Motion sensor motion property has no Hue resource id");
-            return;
+            return Ok(());
         };
 
         let enabled_property =
@@ -309,7 +344,7 @@ impl HueController {
                     }
                     ValidatedValue::Clamped(value, PropertyError::ValueTooLarge) => {
                         #[rustfmt::skip]
-                        warn!(device_id = device.id, ?sensitivity_property, "🎚️ Motion sensor sensitivity value of '{}' is too large, clamped to the maximim valid value of '{}'", sensitivity, value);
+                        warn!(device_id = device.id, ?sensitivity_property, "🎚️ Motion sensor sensitivity value of '{}' is too large, clamped to the maximum valid value of '{}'", sensitivity, value);
                         value.as_u64()
                     }
                     ValidatedValue::Clamped(value, error) => {
@@ -326,10 +361,16 @@ impl HueController {
 
         let request = MotionRequest::new(enabled_property, sensitivity);
         let url = format!("{}/clip/v2/resource/motion/{}", self.config.hue().url(), motion_sensor_id);
-        self.send_request(&request, &url, &device, "motion sensor").await;
+        self.send_request(&request, &url, &device, "motion sensor").await.map_err(|failure| vec![failure])
     }
 
-    async fn send_request<T: Serialize + ?Sized>(&self, request: &T, url: &str, device: &Device, device_kind: &str) {
+    async fn send_request<T: Serialize + ?Sized>(
+        &self,
+        request: &T,
+        url: &str,
+        device: &Device,
+        device_kind: &str,
+    ) -> Result<(), CommandFailure> {
         let request_result = self.client.put(url).json(request).send().await;
 
         let response = match request_result {
@@ -337,7 +378,11 @@ impl HueController {
             Err(e) => {
                 counter_command_dispatches("failure", "n/a".to_string());
                 warn!(device_id = device.id, "⚠️ Unable to control the {}: {:?}", device_kind, e);
-                return;
+                return Err(CommandFailure {
+                    device_id: device.id.clone(),
+                    reason: if e.is_timeout() { FailureReason::Timeout } else { FailureReason::Unreachable },
+                    detail: e.to_string(),
+                });
             }
         };
 
@@ -347,11 +392,20 @@ impl HueController {
         // The bridge returns a 207 Multi-status with `errors` in the body when it accepts a request but can't reach the device
         if status.is_success() && !has_errors(&body) {
             counter_command_dispatches("success", "n/a".to_string());
-            return;
+            return Ok(());
         }
 
         counter_command_dispatches("failure", status.as_u16().to_string());
         warn!(device_id = device.id, status_code = %status, "⚠️ Unable to control the {}, request failed: {:?}", device_kind, body);
+        Err(CommandFailure {
+            device_id: device.id.clone(),
+            reason: if status == StatusCode::TOO_MANY_REQUESTS {
+                FailureReason::RateLimited
+            } else {
+                FailureReason::Rejected
+            },
+            detail: format!("{status}: {body}"),
+        })
     }
 }
 
@@ -427,7 +481,9 @@ mod tests {
 
         {
             let _guard = logs.capture();
-            controller.execute(control_group(Some(GROUPED_LIGHT_ID), devices, turn_on())).await;
+            let result =
+                controller.execute(DispatchId::new(), control_group(Some(GROUPED_LIGHT_ID), devices, turn_on())).await;
+            assert_eq!(result, Ok(()));
         }
 
         group_mock.assert_async().await;
@@ -451,7 +507,8 @@ mod tests {
 
         {
             let _guard = logs.capture();
-            controller.execute(control_group(None, devices, turn_on())).await;
+            let result = controller.execute(DispatchId::new(), control_group(None, devices, turn_on())).await;
+            assert_eq!(result, Ok(()));
         }
 
         light1_mock.assert_async().await;
@@ -480,7 +537,9 @@ mod tests {
 
         {
             let _guard = logs.capture();
-            controller.execute(control_group(Some(GROUPED_LIGHT_ID), devices, property)).await;
+            let result =
+                controller.execute(DispatchId::new(), control_group(Some(GROUPED_LIGHT_ID), devices, property)).await;
+            assert_eq!(result, Ok(()));
         }
 
         group_mock.assert_async().await;
@@ -504,7 +563,9 @@ mod tests {
 
         {
             let _guard = logs.capture();
-            controller.execute(control_group(Some(GROUPED_LIGHT_ID), devices, turn_on())).await;
+            let result =
+                controller.execute(DispatchId::new(), control_group(Some(GROUPED_LIGHT_ID), devices, turn_on())).await;
+            assert_eq!(result, Ok(()));
         }
 
         group_mock.assert_async().await;
@@ -526,7 +587,9 @@ mod tests {
 
         {
             let _guard = logs.capture();
-            controller.execute(control_group(Some(GROUPED_LIGHT_ID), devices, turn_on())).await;
+            let result =
+                controller.execute(DispatchId::new(), control_group(Some(GROUPED_LIGHT_ID), devices, turn_on())).await;
+            assert_eq!(result, Ok(()));
         }
 
         group_mock.assert_async().await;
@@ -546,7 +609,9 @@ mod tests {
 
         {
             let _guard = logs.capture();
-            controller.execute(control_zone(Some(GROUPED_LIGHT_ID), devices, turn_on())).await;
+            let result =
+                controller.execute(DispatchId::new(), control_zone(Some(GROUPED_LIGHT_ID), devices, turn_on())).await;
+            assert_eq!(result, Ok(()));
         }
 
         zone_mock.assert_async().await;
@@ -571,7 +636,8 @@ mod tests {
 
         {
             let _guard = logs.capture();
-            controller.execute(control_zone(None, devices, turn_on())).await;
+            let result = controller.execute(DispatchId::new(), control_zone(None, devices, turn_on())).await;
+            assert_eq!(result, Ok(()));
         }
 
         light1_mock.assert_async().await;
@@ -594,7 +660,9 @@ mod tests {
 
         {
             let _guard = logs.capture();
-            controller.execute(control_zone(Some(GROUPED_LIGHT_ID), devices, turn_on())).await;
+            let result =
+                controller.execute(DispatchId::new(), control_zone(Some(GROUPED_LIGHT_ID), devices, turn_on())).await;
+            assert_eq!(result, Ok(()));
         }
 
         zone_mock.assert_async().await;
@@ -632,11 +700,147 @@ mod tests {
 
         {
             let _guard = logs.capture();
-            controller.execute(control_group(None, vec![light("device1", Some("light1"), None)], turn_on())).await;
+            let _ = controller
+                .execute(
+                    DispatchId::new(),
+                    control_group(None, vec![light("device1", Some("light1"), None)], turn_on()),
+                )
+                .await;
         }
 
         light_mock.assert_async().await;
         assert_eq!(logs.count("Unable to control the light"), expected_warnings);
+    }
+
+    #[rstest]
+    #[case::accepted(200, r#"{"data":[{"rid":"light1","rtype":"light"}],"errors":[]}"#, None)]
+    #[case::device_cannot_be_reached(
+        207,
+        r#"{"data":[],"errors":[{"description":"device (light) light1 has communication issues"}]}"#,
+        Some((FailureReason::Rejected, "207 Multi-Status"))
+    )]
+    #[case::rate_limited(
+        429,
+        r#"{"errors":[{"description":"too many requests"}]}"#,
+        Some((FailureReason::RateLimited, "429 Too Many Requests"))
+    )]
+    #[case::rejected(
+        500,
+        r#"{"errors":[{"description":"internal error"}]}"#,
+        Some((FailureReason::Rejected, "500 Internal Server Error"))
+    )]
+    #[tokio::test]
+    async fn execute_returns_a_failure_only_when_the_bridge_reports_one(
+        #[case] status: usize,
+        #[case] body: &str,
+        #[case] expected_failure: Option<(FailureReason, &str)>,
+    ) {
+        let mut server = mockito::Server::new_async().await;
+        let light_mock = server
+            .mock("PUT", "/clip/v2/resource/light/light1")
+            .with_status(status)
+            .with_body(body)
+            .expect(1)
+            .create_async()
+            .await;
+        let (controller, _) = controller(&server);
+        let command =
+            Command::ControlDevice { device: light("device1", Some("light1"), None), property: Arc::new(turn_on()) };
+
+        let result = controller.execute(DispatchId::new(), command).await;
+
+        light_mock.assert_async().await;
+        let expected = expected_failure.map_or(Ok(()), |(reason, status)| {
+            Err(vec![CommandFailure { device_id: "device1".to_string(), reason, detail: format!("{status}: {body}") }])
+        });
+        assert_eq!(result, expected);
+    }
+
+    #[tokio::test]
+    async fn execute_returns_an_unreachable_failure_when_the_bridge_cannot_be_reached() {
+        let closed_address = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        let config = AppConfigBuilder::new().hue_url(format!("http://{closed_address}")).build();
+        let controller = HueController::new(new_client(&config).unwrap(), Arc::default(), Arc::new(config));
+        let command =
+            Command::ControlDevice { device: light("device1", Some("light1"), None), property: Arc::new(turn_on()) };
+
+        let Err(failures) = controller.execute(DispatchId::new(), command).await else { panic!("expected a failure") };
+
+        let [CommandFailure { device_id, reason, .. }] = failures.as_slice() else { panic!("expected one failure") };
+        assert_eq!((device_id.as_str(), *reason), ("device1", FailureReason::Unreachable));
+    }
+
+    #[tokio::test]
+    async fn execute_returns_a_timeout_failure_when_the_bridge_does_not_answer() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((socket, _)) = listener.accept().await {
+                std::mem::forget(socket); // Hold the connection open, never respond
+            }
+        });
+        let config = AppConfigBuilder::new().hue_url(format!("http://{address}")).build();
+        let controller = HueController::new(new_client(&config).unwrap(), Arc::default(), Arc::new(config));
+        let command =
+            Command::ControlDevice { device: light("device1", Some("light1"), None), property: Arc::new(turn_on()) };
+
+        let Err(failures) = controller.execute(DispatchId::new(), command).await else { panic!("expected a failure") };
+
+        let [CommandFailure { device_id, reason, .. }] = failures.as_slice() else { panic!("expected one failure") };
+        assert_eq!((device_id.as_str(), *reason), ("device1", FailureReason::Timeout));
+    }
+
+    #[tokio::test]
+    async fn control_group_returns_a_failure_for_every_light_when_the_grouped_light_fails() {
+        let mut server = mockito::Server::new_async().await;
+        let group_mock = server
+            .mock("PUT", format!("/clip/v2/resource/grouped_light/{GROUPED_LIGHT_ID}").as_str())
+            .with_status(500)
+            .with_body("internal error")
+            .expect(1)
+            .create_async()
+            .await;
+        let (controller, _) = controller(&server);
+        let devices = vec![light("device1", Some("light1"), None), light("device2", Some("light2"), None)];
+
+        let result =
+            controller.execute(DispatchId::new(), control_group(Some(GROUPED_LIGHT_ID), devices, turn_on())).await;
+
+        group_mock.assert_async().await;
+        let failure = |device_id: &str| CommandFailure {
+            device_id: device_id.to_string(),
+            reason: FailureReason::Rejected,
+            detail: "500 Internal Server Error: internal error".to_string(),
+        };
+        assert_eq!(result, Err(vec![failure("device1"), failure("device2")]));
+    }
+
+    #[tokio::test]
+    async fn control_group_returns_a_failure_only_for_the_light_that_fails_when_controlled_separately() {
+        let mut server = mockito::Server::new_async().await;
+        let light1_mock = turn_on_mock(&mut server, "light", "light1", 1).await;
+        let light2_mock = server
+            .mock("PUT", "/clip/v2/resource/light/light2")
+            .with_status(500)
+            .with_body("internal error")
+            .expect(1)
+            .create_async()
+            .await;
+        let (controller, _) = controller(&server);
+        let devices = vec![light("device1", Some("light1"), None), light("device2", Some("light2"), None)];
+
+        let result = controller.execute(DispatchId::new(), control_group(None, devices, turn_on())).await;
+
+        light1_mock.assert_async().await;
+        light2_mock.assert_async().await;
+        assert_eq!(
+            result,
+            Err(vec![CommandFailure {
+                device_id: "device2".to_string(),
+                reason: FailureReason::Rejected,
+                detail: "500 Internal Server Error: internal error".to_string(),
+            }])
+        );
     }
 
     async fn turn_on_mock(server: &mut ServerGuard, resource: &str, id: &str, expected_requests: usize) -> Mock {
@@ -725,8 +929,11 @@ mod tests {
         }))
         .unwrap();
 
-        assert!(pending_writes.confirm(&change, Instant::now()), "no pending write for '{light_id}'");
-        assert!(!pending_writes.confirm(&change, Instant::now()), "more than one pending write for '{light_id}'");
+        assert!(pending_writes.confirm(&change, Instant::now()).is_some(), "no pending write for '{light_id}'");
+        assert!(
+            pending_writes.confirm(&change, Instant::now()).is_none(),
+            "more than one pending write for '{light_id}'"
+        );
     }
 
     // Collects the log messages on the current thread, so a test can check that something was logged only once

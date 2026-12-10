@@ -590,6 +590,7 @@ fn join_kinds(kinds: &[ValueKind]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::DispatchId;
     use crate::domain::property::{CartesianCoordinate, Gamut, Property, Unit};
     use crate::domain::{
         Color, Device, GeoLocation, InitiatedBy, Number, Preset, VersionedPreset, Weekday, Weekday::*,
@@ -1539,7 +1540,7 @@ mod tests {
             .changed(Some(PropertyChange {
                 device_id: "ab917a9a-a7d5-4853-9518-75909236a182".to_string(),
                 property_id: "on".to_string(),
-                initiated_by: InitiatedBy::Hearth,
+                initiated_by: InitiatedBy::Hearth(DispatchId::new()),
             }))
             .build();
         let expression = PropertyChanged {
@@ -1555,7 +1556,7 @@ mod tests {
             .changed(Some(PropertyChange {
                 device_id: "ab917a9a-a7d5-4853-9518-75909236a182".to_string(),
                 property_id: "brightness".to_string(),
-                initiated_by: InitiatedBy::Hearth,
+                initiated_by: InitiatedBy::Hearth(DispatchId::new()),
             }))
             .build();
         let expression = PropertyChanged {

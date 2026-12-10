@@ -132,7 +132,8 @@ mod tests {
     use std::path::Path;
 
     async fn open_with_users(names: &[&str]) -> (Database, TokenRepository) {
-        let database = Database::open(Path::new(":memory:")).expect("failed to open in-memory database");
+        let database = Database::open(Path::new(":memory:"), crate::database::MIGRATIONS)
+            .expect("failed to open in-memory database");
         let users = UserRepository::new(database.clone());
         for name in names {
             users.insert(&format!("{name}-id"), name, BTreeSet::new()).await.unwrap();

@@ -7,6 +7,7 @@ use crate::store::{DeviceUpdate, PropertyChange};
 use axum::extract::State;
 use axum::response::Sse;
 use axum::response::sse::{Event, KeepAlive};
+use chrono::{DateTime, Utc};
 use futures::{Stream, StreamExt, stream};
 use serde::Serialize;
 use tokio_stream::wrappers::BroadcastStream;
@@ -58,6 +59,7 @@ fn property_changed_event(
         device_id: changed.device_id,
         property_id: changed.property_id,
         property: PropertyView::from(property.as_ref()),
+        last_seen: device.last_seen,
     };
 
     Event::default().event(PROPERTY_CHANGED_EVENT_NAME).json_data(view)
@@ -74,6 +76,7 @@ struct PropertyChangedView {
     device_id: String,
     property_id: String,
     property: PropertyView,
+    last_seen: Option<DateTime<Utc>>,
 }
 
 #[cfg(test)]
@@ -88,6 +91,7 @@ mod tests {
     use axum::body::Body;
     use axum::http::{Request, StatusCode, header};
     use axum::response::Response;
+    use chrono::TimeZone;
     use http_body_util::BodyExt;
     use serde_json::{Value, json};
     use std::sync::Arc;
@@ -192,7 +196,8 @@ mod tests {
                 json!({
                     "deviceId": "lamp",
                     "propertyId": "on",
-                    "property": { "name": "on", "propertyType": "on", "readonly": false, "kind": "boolean", "value": true }
+                    "property": { "name": "on", "propertyType": "on", "readonly": false, "changedAt": null, "kind": "boolean", "value": true },
+                    "lastSeen": null
                 })
             )
         );
@@ -210,6 +215,21 @@ mod tests {
 
         assert_eq!(next_event(&mut body).await.1["property"]["value"], true);
         assert_eq!(next_event(&mut body).await.1["property"]["value"], false);
+    }
+
+    #[tokio::test]
+    async fn device_events_sends_when_the_device_of_the_update_was_last_seen() {
+        let fixture = fixture(vec![lamp(false)]);
+        let mut body = call_device_events(fixture.state).await.into_body();
+        next_event(&mut body).await;
+
+        let seen_at = |hour| Utc.with_ymd_and_hms(2026, 12, 7, hour, 0, 0).unwrap();
+        let seen_lamp = |on, hour| Device { last_seen: Some(seen_at(hour)), ..lamp(on) };
+        fixture.updates_tx.send(property_changed(seen_lamp(true, 21), "on")).unwrap();
+        fixture.updates_tx.send(property_changed(seen_lamp(false, 22), "on")).unwrap();
+
+        assert_eq!(next_event(&mut body).await.1["lastSeen"], "2026-12-07T21:00:00Z");
+        assert_eq!(next_event(&mut body).await.1["lastSeen"], "2026-12-07T22:00:00Z");
     }
 
     #[tokio::test]

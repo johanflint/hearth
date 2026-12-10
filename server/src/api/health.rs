@@ -116,7 +116,8 @@ mod tests {
     use super::*;
     use crate::api::test_support::{Fixture, body_json, create_state_with_database};
     use crate::database::DatabaseError;
-    use crate::domain::{Command, Controller, Event};
+    use crate::domain::DispatchId;
+    use crate::domain::{Command, CommandFailure, Controller, Event};
     use crate::flow_registry::FlowRegistry;
     use crate::integration::{Discovery, Integration, IntegrationError};
     use async_trait::async_trait;
@@ -144,7 +145,9 @@ mod tests {
             "stub"
         }
 
-        async fn execute(&self, _command: Command) {}
+        async fn execute(&self, _dispatch_id: DispatchId, _command: Command) -> Result<(), Vec<CommandFailure>> {
+            Ok(())
+        }
     }
 
     #[async_trait]

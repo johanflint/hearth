@@ -2,9 +2,10 @@ use crate::domain::property::{CartesianCoordinate, PropertyLocator};
 use crate::domain::{Event, InitiatedBy, Number};
 use crate::extensions::unsigned_ints_ext::MirekConversions;
 use crate::hue::domain::LightChanged;
+use chrono::{DateTime, Utc};
 use tracing::warn;
 
-pub fn map_light_changed_property(property: LightChanged, initiated_by: InitiatedBy) -> Vec<Event> {
+pub fn map_light_changed_property(property: LightChanged, initiated_by: InitiatedBy, at: DateTime<Utc>) -> Vec<Event> {
     let mut events = Vec::<Event>::with_capacity(4);
     if let Some(on) = property.on {
         events.push(Event::BooleanPropertyChanged {
@@ -12,6 +13,8 @@ pub fn map_light_changed_property(property: LightChanged, initiated_by: Initiate
             property_id: PropertyLocator::Name("on".to_string()),
             value: on.on,
             initiated_by,
+            at,
+            device_reached: true,
         });
     }
 
@@ -21,6 +24,8 @@ pub fn map_light_changed_property(property: LightChanged, initiated_by: Initiate
             property_id: PropertyLocator::Name("brightness".to_string()),
             value: Some(Number::Float(dimming.brightness)),
             initiated_by,
+            at,
+            device_reached: true,
         });
     }
 
@@ -37,6 +42,8 @@ pub fn map_light_changed_property(property: LightChanged, initiated_by: Initiate
                 property_id: PropertyLocator::Name("colorTemperature".to_string()),
                 value: Some(Number::PositiveInt(clamped.mirek_to_kelvin())),
                 initiated_by,
+                at,
+                device_reached: true,
             });
         }
     }
@@ -48,6 +55,8 @@ pub fn map_light_changed_property(property: LightChanged, initiated_by: Initiate
             xy: CartesianCoordinate::new(color.xy.x, color.xy.y),
             gamut: color.gamut.map(|mut g| g.take_gamut()),
             initiated_by,
+            at,
+            device_reached: true,
         });
     }
 
@@ -57,12 +66,17 @@ pub fn map_light_changed_property(property: LightChanged, initiated_by: Initiate
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::DispatchId;
     use crate::domain::Event::{BooleanPropertyChanged, ColorPropertyChanged, NumberPropertyChanged};
     use crate::domain::Number::{Float, PositiveInt};
     use crate::domain::property::Gamut;
     use crate::hue::domain::{ChangedColor, ChangedColorTemperature, ColorGamut, Dimming, HueOwner, On, Xy};
     use pretty_assertions::assert_eq;
     use rstest::rstest;
+
+    fn at() -> DateTime<Utc> {
+        "2026-12-07T21:00:00Z".parse().unwrap()
+    }
 
     #[test]
     fn maps_no_changes() {
@@ -75,12 +89,13 @@ mod tests {
             color: None,
         };
 
-        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth);
+        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth(DispatchId::new()), at());
         assert_eq!(result.len(), 0);
     }
 
     #[test]
     fn maps_on_property() {
+        let dispatch_id = DispatchId::new();
         let light_changed = LightChanged {
             id: "42".to_string(),
             owner: HueOwner { rid: "84a3be14-5d90-4165-ac64-818b7981bb32".to_string(), rtype: "device".to_string() },
@@ -90,7 +105,7 @@ mod tests {
             color: None,
         };
 
-        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth);
+        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth(dispatch_id), at());
         assert_eq!(result.len(), 1);
         assert_eq!(
             result[0],
@@ -98,13 +113,16 @@ mod tests {
                 device_id: "84a3be14-5d90-4165-ac64-818b7981bb32".to_string(),
                 property_id: PropertyLocator::Name("on".to_string()),
                 value: true,
-                initiated_by: InitiatedBy::Hearth,
+                initiated_by: InitiatedBy::Hearth(dispatch_id),
+                at: at(),
+                device_reached: true,
             }
         );
     }
 
     #[test]
     fn maps_dimming_property() {
+        let dispatch_id = DispatchId::new();
         let light_changed = LightChanged {
             id: "42".to_string(),
             owner: HueOwner { rid: "84a3be14-5d90-4165-ac64-818b7981bb32".to_string(), rtype: "device".to_string() },
@@ -114,7 +132,7 @@ mod tests {
             color: None,
         };
 
-        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth);
+        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth(dispatch_id), at());
         assert_eq!(result.len(), 1);
         assert_eq!(
             result[0],
@@ -122,13 +140,16 @@ mod tests {
                 device_id: "84a3be14-5d90-4165-ac64-818b7981bb32".to_string(),
                 property_id: PropertyLocator::Name("brightness".to_string()),
                 value: Some(Float(20.8)),
-                initiated_by: InitiatedBy::Hearth,
+                initiated_by: InitiatedBy::Hearth(dispatch_id),
+                at: at(),
+                device_reached: true,
             }
         );
     }
 
     #[test]
     fn maps_color_temperature_property() {
+        let dispatch_id = DispatchId::new();
         let light_changed = LightChanged {
             id: "42".to_string(),
             owner: HueOwner { rid: "84a3be14-5d90-4165-ac64-818b7981bb32".to_string(), rtype: "device".to_string() },
@@ -138,7 +159,7 @@ mod tests {
             color: None,
         };
 
-        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth);
+        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth(dispatch_id), at());
         assert_eq!(result.len(), 1);
         assert_eq!(
             result[0],
@@ -146,7 +167,9 @@ mod tests {
                 device_id: "84a3be14-5d90-4165-ac64-818b7981bb32".to_string(),
                 property_id: PropertyLocator::Name("colorTemperature".to_string()),
                 value: Some(PositiveInt(6535)),
-                initiated_by: InitiatedBy::Hearth,
+                initiated_by: InitiatedBy::Hearth(dispatch_id),
+                at: at(),
+                device_reached: true,
             }
         );
     }
@@ -162,7 +185,7 @@ mod tests {
             color: None,
         };
 
-        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth);
+        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth(DispatchId::new()), at());
         assert_eq!(result.len(), 0);
     }
 
@@ -170,6 +193,7 @@ mod tests {
     #[case::mirek_too_small(152, 6535)]
     #[case::mirek_too_big(501, 2000)]
     fn ignores_color_temperature_if_mirek_is_out_of_bounds(#[case] mirek: u64, #[case] expected_kelvin: u64) {
+        let dispatch_id = DispatchId::new();
         let light_changed = LightChanged {
             id: "42".to_string(),
             owner: HueOwner { rid: "84a3be14-5d90-4165-ac64-818b7981bb32".to_string(), rtype: "device".to_string() },
@@ -179,7 +203,7 @@ mod tests {
             color: None,
         };
 
-        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth);
+        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth(dispatch_id), at());
         assert_eq!(result.len(), 1);
         assert_eq!(
             result[0],
@@ -187,7 +211,9 @@ mod tests {
                 device_id: "84a3be14-5d90-4165-ac64-818b7981bb32".to_string(),
                 property_id: PropertyLocator::Name("colorTemperature".to_string()),
                 value: Some(PositiveInt(expected_kelvin)),
-                initiated_by: InitiatedBy::Hearth,
+                initiated_by: InitiatedBy::Hearth(dispatch_id),
+                at: at(),
+                device_reached: true,
             }
         );
     }
@@ -210,7 +236,7 @@ mod tests {
             }),
         };
 
-        let result = map_light_changed_property(light_changed, InitiatedBy::External);
+        let result = map_light_changed_property(light_changed, InitiatedBy::External, at());
         assert_eq!(result.len(), 1);
         assert_eq!(
             result[0],
@@ -224,6 +250,8 @@ mod tests {
                     CartesianCoordinate::new(0.5, 0.6)
                 )),
                 initiated_by: InitiatedBy::External,
+                at: at(),
+                device_reached: true,
             }
         );
     }
@@ -239,7 +267,7 @@ mod tests {
             color: Some(ChangedColor { xy: Xy { x: 0.0, y: 0.0 }, gamut: None }),
         };
 
-        let events = map_light_changed_property(light_changed, InitiatedBy::External);
+        let events = map_light_changed_property(light_changed, InitiatedBy::External, at());
 
         assert_eq!(events.len(), 4);
         for event in events {

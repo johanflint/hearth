@@ -1,4 +1,5 @@
 use crate::domain::GeoLocation;
+use chrono::TimeDelta;
 use chrono_tz::Tz;
 use config::{Config, FileFormat};
 use serde::Deserialize;
@@ -96,11 +97,21 @@ impl Core {
 #[derive(Debug, Deserialize)]
 pub struct Db {
     file_name: String,
+    event_log_file_name: String,
+    event_log_retention_days: u32,
 }
 
 impl Db {
     pub fn file_name(&self) -> &str {
         &self.file_name
+    }
+
+    pub fn event_log_file_name(&self) -> &str {
+        &self.event_log_file_name
+    }
+
+    pub fn event_log_retention(&self) -> TimeDelta {
+        TimeDelta::days(self.event_log_retention_days.into())
     }
 }
 
@@ -223,7 +234,11 @@ impl AppConfigBuilder {
                     client_connection_timeout_ms: 100,
                     client_request_timeout_ms: 100,
                 },
-                db: Db { file_name: "hearth.db".to_string() },
+                db: Db {
+                    file_name: "hearth.db".to_string(),
+                    event_log_file_name: "events.db".to_string(),
+                    event_log_retention_days: 30,
+                },
                 mqtt: Mqtt {
                     enabled: true,
                     host: "127.0.0.1".to_string(),

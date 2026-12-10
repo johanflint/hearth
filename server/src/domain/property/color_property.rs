@@ -1,5 +1,6 @@
 use crate::domain::property::property::ValueKind;
 use crate::domain::property::{Property, PropertyError, PropertyType};
+use chrono::{DateTime, Utc};
 use ordered_float::OrderedFloat;
 use std::any::Any;
 use std::hash::{Hash, Hasher};
@@ -9,6 +10,7 @@ pub struct ColorProperty {
     name: String,
     property_type: PropertyType,
     readonly: bool,
+    changed_at: Option<DateTime<Utc>>,
     external_id: Option<String>,
     xy: CartesianCoordinate,
     gamut: Option<Gamut>,
@@ -23,7 +25,7 @@ impl ColorProperty {
         xy: CartesianCoordinate,
         gamut: Option<Gamut>,
     ) -> Self {
-        ColorProperty { name, property_type, readonly, external_id, xy, gamut }
+        ColorProperty { name, property_type, readonly, changed_at: None, external_id, xy, gamut }
     }
 
     // This function does not check the readonly value as the value comes from an observer and the system
@@ -61,6 +63,14 @@ impl Property for ColorProperty {
 
     fn readonly(&self) -> bool {
         self.readonly
+    }
+
+    fn changed_at(&self) -> Option<DateTime<Utc>> {
+        self.changed_at
+    }
+
+    fn set_changed_at(&mut self, at: DateTime<Utc>) {
+        self.changed_at = Some(at);
     }
 
     fn external_id(&self) -> Option<&str> {

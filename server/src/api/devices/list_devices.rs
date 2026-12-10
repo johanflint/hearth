@@ -84,9 +84,20 @@ mod tests {
                     "name": "Lamp",
                     "claimable": true,
                     "properties": [],
+                    "lastSeen": null,
                 }]
             })
         );
+    }
+
+    #[tokio::test]
+    async fn list_devices_returns_when_the_device_was_last_seen() {
+        let last_seen = Utc.with_ymd_and_hms(2026, 12, 7, 21, 0, 0).unwrap();
+        let device = Device { last_seen: Some(last_seen), ..device("lamp", "Lamp") };
+
+        let body = list_devices_json(vec![device]).await;
+
+        assert_eq!(body["devices"][0]["lastSeen"], json!("2026-12-07T21:00:00Z"));
     }
 
     #[rstest]
@@ -136,8 +147,16 @@ mod tests {
 
         assert_eq!(
             first_property(device_with_property(property)).await,
-            json!({ "name": "on", "propertyType": "on", "readonly": false, "kind": "boolean", "value": true })
+            json!({ "name": "on", "propertyType": "on", "readonly": false, "changedAt": null, "kind": "boolean", "value": true })
         );
+    }
+
+    #[tokio::test]
+    async fn list_devices_returns_when_the_property_changed() {
+        let mut property = BooleanProperty::new("on".to_string(), PropertyType::On, false, None, true);
+        property.set_changed_at(Utc.with_ymd_and_hms(2026, 12, 7, 21, 0, 0).unwrap());
+
+        assert_eq!(first_property(device_with_property(property)).await["changedAt"], json!("2026-12-07T21:00:00Z"));
     }
 
     #[tokio::test]
@@ -153,6 +172,7 @@ mod tests {
                 "name": "brightness",
                 "propertyType": "brightness",
                 "readonly": false,
+                "changedAt": null,
                 "kind": "number",
                 "value": 80,
                 "unit": "percentage",
@@ -175,6 +195,7 @@ mod tests {
                 "name": "temperature",
                 "propertyType": "temperature",
                 "readonly": true,
+                "changedAt": null,
                 "kind": "number",
                 "value": null,
                 "unit": "degreesCelsius",
@@ -231,6 +252,7 @@ mod tests {
                 "name": "button",
                 "propertyType": "button",
                 "readonly": true,
+                "changedAt": null,
                 "kind": "enum",
                 "value": "pressed",
                 "allowedValues": ["pressed", "released"],
@@ -282,6 +304,7 @@ mod tests {
                 "name": "color",
                 "propertyType": "color",
                 "readonly": false,
+                "changedAt": null,
                 "kind": "color",
                 "xy": { "x": 0.3, "y": 0.4 },
                 "gamut": expected_gamut,
@@ -311,6 +334,7 @@ mod tests {
                 "name": "motion_last_changed",
                 "propertyType": "motionLastChanged",
                 "readonly": true,
+                "changedAt": null,
                 "kind": "dateTime",
                 "value": expected,
             })

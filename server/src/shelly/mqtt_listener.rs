@@ -5,6 +5,7 @@ use crate::mqtt::{MqttMessage, MqttService};
 use crate::shelly::domain::{PresenceZoneStatus, SwitchStatus};
 use crate::shelly::pending_writes::PendingWrites;
 use crate::store::StoreSnapshot;
+use chrono::{DateTime, Utc};
 use std::sync::Arc;
 use std::time::Instant;
 use thiserror::Error;
@@ -39,37 +40,7 @@ pub fn mqtt_listen(
                         debug!("⚠️ Ignoring message for unknown device '{device_id}'");
                         continue;
                     }
-                    let event = match &message {
-                        ShellyMessage::Availability(status) => {
-                            let value = if *status { Connectivity::Connected } else { Connectivity::Disconnected };
-                            Event::EnumPropertyChanged {
-                                device_id: device_id.to_string(),
-                                property_id: PropertyLocator::Name("connectivity".to_string()),
-                                value: Some(value.to_string()),
-                                initiated_by: InitiatedBy::External,
-                            }
-                        }
-                        ShellyMessage::Switch(status) => {
-                            let property_id = PropertyLocator::ExternalId(format!("switch:{}", status.id));
-                            let initiated_by = switch_initiated_by(&pending_writes, device_id, status);
-
-                            Event::BooleanPropertyChanged {
-                                device_id: device_id.to_string(),
-                                property_id,
-                                value: status.output,
-                                initiated_by,
-                            }
-                        }
-                        ShellyMessage::PresenceZone(status) => {
-                            // The sensor is read-only, so there are no writes to match in pending writes
-                            Event::BooleanPropertyChanged {
-                                device_id: device_id.to_string(),
-                                property_id: PropertyLocator::ExternalId(format!("presencezone:{}", status.id)),
-                                value: status.value,
-                                initiated_by: InitiatedBy::External,
-                            }
-                        }
-                    };
+                    let event = to_event(&pending_writes, device_id, &message, Utc::now());
                     if tx.send(event).await.is_err() {
                         warn!("⚠️ Event channel closed, stopping MQTT listener");
                         break;
@@ -83,11 +54,51 @@ pub fn mqtt_listen(
     Ok(())
 }
 
+fn to_event(pending_writes: &PendingWrites, device_id: &str, message: &ShellyMessage, at: DateTime<Utc>) -> Event {
+    match message {
+        ShellyMessage::Availability(status) => {
+            let value = if *status { Connectivity::Connected } else { Connectivity::Disconnected };
+            Event::EnumPropertyChanged {
+                device_id: device_id.to_string(),
+                property_id: PropertyLocator::Name("connectivity".to_string()),
+                value: Some(value.to_string()),
+                initiated_by: InitiatedBy::External,
+                at,
+                // The broker publishes offline when it loses the device, so only online comes from the device
+                device_reached: *status,
+            }
+        }
+        ShellyMessage::Switch(status) => {
+            let property_id = PropertyLocator::ExternalId(format!("switch:{}", status.id));
+            let initiated_by = switch_initiated_by(pending_writes, device_id, status);
+
+            Event::BooleanPropertyChanged {
+                device_id: device_id.to_string(),
+                property_id,
+                value: status.output,
+                initiated_by,
+                at,
+                device_reached: true,
+            }
+        }
+        ShellyMessage::PresenceZone(status) => {
+            // The sensor is read-only, so there are no writes to match in pending writes
+            Event::BooleanPropertyChanged {
+                device_id: device_id.to_string(),
+                property_id: PropertyLocator::ExternalId(format!("presencezone:{}", status.id)),
+                value: status.value,
+                initiated_by: InitiatedBy::External,
+                at,
+                device_reached: true,
+            }
+        }
+    }
+}
+
 fn switch_initiated_by(pending_writes: &PendingWrites, device_id: &str, status: &SwitchStatus) -> InitiatedBy {
-    if pending_writes.confirm(device_id, status.id, status.output, Instant::now()) {
-        InitiatedBy::Hearth
-    } else {
-        InitiatedBy::External
+    match pending_writes.confirm(device_id, status.id, status.output, Instant::now()) {
+        Some(dispatch_id) => InitiatedBy::Hearth(dispatch_id),
+        None => InitiatedBy::External,
     }
 }
 
@@ -120,6 +131,7 @@ pub enum ParseError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::DispatchId;
     use bytes::Bytes;
     use pretty_assertions::assert_eq;
     use rstest::rstest;
@@ -153,12 +165,13 @@ mod tests {
 
     #[test]
     fn switch_initiated_by_recognizes_an_echo_of_a_hearth_write() {
+        let dispatch_id = DispatchId::new();
         let pending_writes = PendingWrites::default();
-        pending_writes.record("shelly-1", 0, true, Instant::now());
+        pending_writes.record(dispatch_id, "shelly-1", 0, true, Instant::now());
 
         let initiated_by = switch_initiated_by(&pending_writes, "shelly-1", &SwitchStatus { id: 0, output: true });
 
-        assert_eq!(initiated_by, InitiatedBy::Hearth);
+        assert_eq!(initiated_by, InitiatedBy::Hearth(dispatch_id));
     }
 
     #[test]
@@ -172,7 +185,7 @@ mod tests {
     #[test]
     fn switch_initiated_by_treats_the_opposite_value_as_external() {
         let pending_writes = PendingWrites::default();
-        pending_writes.record("shelly-1", 0, true, Instant::now());
+        pending_writes.record(DispatchId::new(), "shelly-1", 0, true, Instant::now());
 
         let initiated_by = switch_initiated_by(&pending_writes, "shelly-1", &SwitchStatus { id: 0, output: false });
 
@@ -182,7 +195,7 @@ mod tests {
     #[test]
     fn switch_initiated_by_treats_a_change_to_another_switch_as_external() {
         let pending_writes = PendingWrites::default();
-        pending_writes.record("shelly-1", 0, true, Instant::now());
+        pending_writes.record(DispatchId::new(), "shelly-1", 0, true, Instant::now());
 
         let initiated_by = switch_initiated_by(&pending_writes, "shelly-1", &SwitchStatus { id: 1, output: true });
 
@@ -192,11 +205,88 @@ mod tests {
     #[test]
     fn switch_initiated_by_treats_a_second_identical_change_as_external() {
         let pending_writes = PendingWrites::default();
-        pending_writes.record("shelly-1", 0, true, Instant::now());
+        pending_writes.record(DispatchId::new(), "shelly-1", 0, true, Instant::now());
         let status = SwitchStatus { id: 0, output: true };
         switch_initiated_by(&pending_writes, "shelly-1", &status);
 
         assert_eq!(switch_initiated_by(&pending_writes, "shelly-1", &status), InitiatedBy::External);
+    }
+
+    #[rstest]
+    #[case::online(true, Connectivity::Connected)]
+    #[case::offline(false, Connectivity::Disconnected)]
+    fn to_event_maps_the_availability_and_only_reaches_the_device_when_online(
+        #[case] online: bool,
+        #[case] connectivity: Connectivity,
+    ) {
+        let at = Utc::now();
+
+        let event = to_event(&PendingWrites::default(), "shelly-1", &ShellyMessage::Availability(online), at);
+
+        assert_eq!(
+            event,
+            Event::EnumPropertyChanged {
+                device_id: "shelly-1".to_string(),
+                property_id: PropertyLocator::Name("connectivity".to_string()),
+                value: Some(connectivity.to_string()),
+                initiated_by: InitiatedBy::External,
+                at,
+                device_reached: online,
+            }
+        );
+    }
+
+    #[test]
+    fn to_event_maps_a_switch_status_that_reached_the_device() {
+        let at = Utc::now();
+        let message = ShellyMessage::Switch(SwitchStatus { id: 1, output: true });
+
+        let event = to_event(&PendingWrites::default(), "shelly-1", &message, at);
+
+        assert_eq!(
+            event,
+            Event::BooleanPropertyChanged {
+                device_id: "shelly-1".to_string(),
+                property_id: PropertyLocator::ExternalId("switch:1".to_string()),
+                value: true,
+                initiated_by: InitiatedBy::External,
+                at,
+                device_reached: true,
+            }
+        );
+    }
+
+    #[test]
+    fn to_event_maps_a_switch_status_that_echoes_a_hearth_write() {
+        let dispatch_id = DispatchId::new();
+        let pending_writes = PendingWrites::default();
+        pending_writes.record(dispatch_id, "shelly-1", 0, true, Instant::now());
+        let message = ShellyMessage::Switch(SwitchStatus { id: 0, output: true });
+
+        let event = to_event(&pending_writes, "shelly-1", &message, Utc::now());
+
+        let Event::BooleanPropertyChanged { initiated_by, .. } = event else { panic!("expected a boolean change") };
+        assert_eq!(initiated_by, InitiatedBy::Hearth(dispatch_id));
+    }
+
+    #[test]
+    fn to_event_maps_a_presence_zone_status_that_reached_the_device() {
+        let at = Utc::now();
+        let message = ShellyMessage::PresenceZone(PresenceZoneStatus { id: 200, value: true, num_objects: 1 });
+
+        let event = to_event(&PendingWrites::default(), "shelly-1", &message, at);
+
+        assert_eq!(
+            event,
+            Event::BooleanPropertyChanged {
+                device_id: "shelly-1".to_string(),
+                property_id: PropertyLocator::ExternalId("presencezone:200".to_string()),
+                value: true,
+                initiated_by: InitiatedBy::External,
+                at,
+                device_reached: true,
+            }
+        );
     }
 
     #[test]

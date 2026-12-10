@@ -112,7 +112,8 @@ fn build_state(
 ) -> (Fixture, Database) {
     let (scheduler_tx, scheduler_rx) = mpsc::channel(8);
     let handle = PrometheusBuilder::new().build_recorder().handle();
-    let database = Database::open(Path::new(":memory:")).expect("failed to open in-memory database");
+    let database =
+        Database::open(Path::new(":memory:"), crate::database::MIGRATIONS).expect("failed to open in-memory database");
     let flow_repository = Arc::new(FlowRepository::new(database.clone()));
     let flow_registry = Arc::new(flow_registry);
     let preset_repository = Arc::new(PresetRepository::new(database.clone()));

@@ -210,6 +210,7 @@ impl FlowExecutionReport {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::DispatchId;
     use crate::domain::{InitiatedBy, Number};
     use crate::flow_engine::Expression::Literal;
     use crate::flow_engine::action::LogAction;
@@ -314,7 +315,7 @@ mod tests {
             .changed(Some(PropertyChange {
                 device_id: "device".to_string(),
                 property_id: "on".to_string(),
-                initiated_by: InitiatedBy::Hearth,
+                initiated_by: InitiatedBy::Hearth(DispatchId::new()),
             }))
             .build();
         execute(flow.clone(), None, &triggering_context, scheduler_tx.clone()).await.unwrap();

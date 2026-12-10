@@ -1,5 +1,6 @@
 use crate::domain::property::property::ValueKind;
 use crate::domain::property::{Property, PropertyError, PropertyType};
+use chrono::{DateTime, Utc};
 use std::any::Any;
 
 #[derive(Clone, PartialEq, Debug)]
@@ -7,6 +8,7 @@ pub struct EnumProperty {
     name: String,
     property_type: PropertyType,
     readonly: bool,
+    changed_at: Option<DateTime<Utc>>,
     external_id: Option<String>,
     value: Option<String>,
     allowed_values: Vec<String>,
@@ -29,7 +31,7 @@ impl EnumProperty {
                 return Err(PropertyError::UnknownValue { value: value.clone(), allowed_values });
             }
         }
-        Ok(EnumProperty { name, property_type, readonly, external_id, value, allowed_values })
+        Ok(EnumProperty { name, property_type, readonly, changed_at: None, external_id, value, allowed_values })
     }
 
     pub fn value(&self) -> Option<&str> {
@@ -76,6 +78,14 @@ impl Property for EnumProperty {
 
     fn readonly(&self) -> bool {
         self.readonly
+    }
+
+    fn changed_at(&self) -> Option<DateTime<Utc>> {
+        self.changed_at
+    }
+
+    fn set_changed_at(&mut self, at: DateTime<Utc>) {
+        self.changed_at = Some(at);
     }
 
     fn external_id(&self) -> Option<&str> {

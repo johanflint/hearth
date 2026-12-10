@@ -207,7 +207,8 @@ mod tests {
         presets: Vec<VersionedPreset>,
         flows: Vec<VersionedFlow>,
     ) -> (PresetService, Database, Arc<PresetRegistry>) {
-        let database = Database::open(Path::new(":memory:")).expect("failed to open in-memory database");
+        let database = Database::open(Path::new(":memory:"), crate::database::MIGRATIONS)
+            .expect("failed to open in-memory database");
         let preset_repository = Arc::new(PresetRepository::new(database.clone()));
         let preset_registry = Arc::new(PresetRegistry::new(presets));
         let flow_registry = Arc::new(FlowRegistry::new(flows));
