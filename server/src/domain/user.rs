@@ -28,6 +28,7 @@ pub enum Permission {
     ReadLayout, // Groups and zones
     WriteLayout,
     ReadAttention,
+    ReadEventLog,
 }
 
 #[cfg(test)]
@@ -73,6 +74,7 @@ mod tests {
     #[case::read_layout(Permission::ReadLayout, "readLayout")]
     #[case::write_layout(Permission::WriteLayout, "writeLayout")]
     #[case::read_attention(Permission::ReadAttention, "readAttention")]
+    #[case::read_event_log(Permission::ReadEventLog, "readEventLog")]
     fn permission_serializes_to_camel_case(#[case] permission: Permission, #[case] expected: &str) {
         assert_eq!(permission.to_string(), expected);
         assert_eq!(Permission::from_str(expected), Ok(permission));

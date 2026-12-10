@@ -14,8 +14,12 @@ use crate::mdns_browser::MdnsBrowser;
 use crate::metrics_layer::MetricsLayer;
 use crate::mqtt::MqttService;
 use crate::preset_registry::PresetRegistry;
-use crate::repositories::{FlowRepository, GroupRepository, PresetRepository, UserRepository, ZoneRepository};
-use crate::services::{AttentionService, DeviceService, FlowService, GroupService, PresetService, ZoneService};
+use crate::repositories::{
+    EventLogRepository, FlowRepository, GroupRepository, PresetRepository, UserRepository, ZoneRepository,
+};
+use crate::services::{
+    AttentionService, DeviceService, EventLogService, FlowService, GroupService, PresetService, ZoneService,
+};
 use crate::store::Store;
 use crate::store_listener::store_listener;
 use clap::Parser;
@@ -114,7 +118,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     info!("✅  Started database");
 
     let event_log_database = Database::open(Path::new(config.db().event_log_file_name()), event_log::MIGRATIONS)?;
-    let event_log = event_log::spawn(event_log_database, config.db().event_log_retention());
+    let event_log = event_log::spawn(event_log_database.clone(), config.db().event_log_retention());
+    let event_log_service = Arc::new(EventLogService::new(Arc::new(EventLogRepository::new(event_log_database))));
     info!("✅  Started event log");
 
     let flow_repository = Arc::new(FlowRepository::new(database.clone()));
@@ -233,6 +238,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         zone_service,
         preset_service,
         attention_service,
+        event_log_service,
     );
     server::start(config.core().port(), api_state).await?;
     info!("✅  Initialized server");
