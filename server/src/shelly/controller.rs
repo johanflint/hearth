@@ -59,7 +59,11 @@ impl ShellyController {
     ) -> Result<(), Vec<CommandFailure>> {
         let Some(probed_device) = self.probed_rx.borrow().get(&device.id).cloned() else {
             warn!(device_id = device.id, "⚠️ Device is not found");
-            return Ok(());
+            return Err(vec![CommandFailure {
+                device_id: device.id.clone(),
+                reason: FailureReason::Unreachable,
+                detail: "device was not found on the network".to_string(),
+            }]);
         };
 
         let mut failures = Vec::new();
@@ -224,7 +228,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn execute_sends_no_request_for_a_device_that_was_not_probed() {
+    async fn execute_returns_an_unreachable_failure_without_a_request_for_a_device_that_was_not_probed() {
         let mut server = mockito::Server::new_async().await;
         let mock = switch_set_mock(&mut server, Matcher::Any, 0).await;
         let controller = ShellyController::new(
@@ -232,13 +236,21 @@ mod tests {
             watch::channel(Arc::new(HashMap::new())).1,
             Arc::new(PendingWrites::default()),
         );
+        let device = switch_device(0);
+        let device_id = device.id.clone();
 
-        let result = controller
-            .execute(DispatchId::new(), control_device(switch_device(0), "switch0", Value::Boolean(true)))
-            .await;
-        assert_eq!(result, Ok(()));
+        let result =
+            controller.execute(DispatchId::new(), control_device(device, "switch0", Value::Boolean(true))).await;
 
         mock.assert_async().await;
+        assert_eq!(
+            result,
+            Err(vec![CommandFailure {
+                device_id,
+                reason: FailureReason::Unreachable,
+                detail: "device was not found on the network".to_string(),
+            }])
+        );
     }
 
     #[tokio::test]
@@ -423,7 +435,7 @@ mod tests {
         let result = controller
             .execute(DispatchId::new(), control_device(switch_device(0), "switch0", Value::Boolean(true)))
             .await;
-        assert_eq!(result, Ok(()));
+        assert!(result.is_err());
 
         assert!(pending_writes.confirm(PLUS_1_ID, 0, true, Instant::now()).is_none());
     }
