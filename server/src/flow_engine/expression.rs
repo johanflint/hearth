@@ -1536,12 +1536,11 @@ mod tests {
 
     #[test]
     fn property_changed_evaluates_to_true_when_it_matches_the_context() {
-        let dispatch_id = DispatchId::new();
         let context = Context::builder(TIMEZONE)
             .changed(Some(PropertyChange {
                 device_id: "ab917a9a-a7d5-4853-9518-75909236a182".to_string(),
                 property_id: "on".to_string(),
-                initiated_by: InitiatedBy::Hearth(dispatch_id),
+                initiated_by: InitiatedBy::Hearth(DispatchId::new()),
             }))
             .build();
         let expression = PropertyChanged {
@@ -1553,12 +1552,11 @@ mod tests {
 
     #[test]
     fn property_changed_evaluates_to_false_for_a_different_property() {
-        let dispatch_id = DispatchId::new();
         let context = Context::builder(TIMEZONE)
             .changed(Some(PropertyChange {
                 device_id: "ab917a9a-a7d5-4853-9518-75909236a182".to_string(),
                 property_id: "brightness".to_string(),
-                initiated_by: InitiatedBy::Hearth(dispatch_id),
+                initiated_by: InitiatedBy::Hearth(DispatchId::new()),
             }))
             .build();
         let expression = PropertyChanged {

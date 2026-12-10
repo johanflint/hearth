@@ -815,6 +815,34 @@ mod tests {
         assert_eq!(result, Err(vec![failure("device1"), failure("device2")]));
     }
 
+    #[tokio::test]
+    async fn control_group_returns_a_failure_only_for_the_light_that_fails_when_controlled_separately() {
+        let mut server = mockito::Server::new_async().await;
+        let light1_mock = turn_on_mock(&mut server, "light", "light1", 1).await;
+        let light2_mock = server
+            .mock("PUT", "/clip/v2/resource/light/light2")
+            .with_status(500)
+            .with_body("internal error")
+            .expect(1)
+            .create_async()
+            .await;
+        let (controller, _) = controller(&server);
+        let devices = vec![light("device1", Some("light1"), None), light("device2", Some("light2"), None)];
+
+        let result = controller.execute(DispatchId::new(), control_group(None, devices, turn_on())).await;
+
+        light1_mock.assert_async().await;
+        light2_mock.assert_async().await;
+        assert_eq!(
+            result,
+            Err(vec![CommandFailure {
+                device_id: "device2".to_string(),
+                reason: FailureReason::Rejected,
+                detail: "500 Internal Server Error: internal error".to_string(),
+            }])
+        );
+    }
+
     async fn turn_on_mock(server: &mut ServerGuard, resource: &str, id: &str, expected_requests: usize) -> Mock {
         server
             .mock("PUT", format!("/clip/v2/resource/{resource}/{id}").as_str())

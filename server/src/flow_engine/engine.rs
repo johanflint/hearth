@@ -267,7 +267,6 @@ mod tests {
 
     #[test(tokio::test)]
     async fn does_not_re_evaluate_the_trigger_when_resuming_after_a_sleep() {
-        let dispatch_id = DispatchId::new();
         use crate::flow_engine::Expression::PropertyChanged;
         use crate::store::PropertyChange;
 
@@ -316,7 +315,7 @@ mod tests {
             .changed(Some(PropertyChange {
                 device_id: "device".to_string(),
                 property_id: "on".to_string(),
-                initiated_by: InitiatedBy::Hearth(dispatch_id),
+                initiated_by: InitiatedBy::Hearth(DispatchId::new()),
             }))
             .build();
         execute(flow.clone(), None, &triggering_context, scheduler_tx.clone()).await.unwrap();

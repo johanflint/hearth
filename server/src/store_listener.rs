@@ -101,9 +101,8 @@ mod tests {
 
     #[test]
     fn update_claim_ignores_a_change_made_by_hearth() {
-        let dispatch_id = DispatchId::new();
         let device = DeviceBuilder::new("ignores_hearth").with_boolean_property("on", true).build();
-        update_claim(&snapshot(device.clone()), &change(&device.id, InitiatedBy::Hearth(dispatch_id)));
+        update_claim(&snapshot(device.clone()), &change(&device.id, InitiatedBy::Hearth(DispatchId::new())));
 
         assert_eq!(claimed_by(&device), None);
     }
@@ -118,12 +117,11 @@ mod tests {
 
     #[test]
     fn update_claim_keeps_the_claim_when_hearth_turns_a_light_off() {
-        let dispatch_id = DispatchId::new();
         let device = DeviceBuilder::new("keeps_hearth_off").with_boolean_property("on", true).build();
         claim_registry::claim(&device, ClaimOrigin::Flows(vec!["flow".to_string()])).unwrap();
 
         let off = DeviceBuilder::new("keeps_hearth_off").with_boolean_property("on", false).build();
-        update_claim(&snapshot(off), &change("keeps_hearth_off", InitiatedBy::Hearth(dispatch_id)));
+        update_claim(&snapshot(off), &change("keeps_hearth_off", InitiatedBy::Hearth(DispatchId::new())));
 
         assert_eq!(claimed_by(&device), Some(ClaimOrigin::Flows(vec!["flow".to_string()])));
     }

@@ -1459,7 +1459,6 @@ mod tests {
 
     #[tokio::test]
     async fn property_change_is_persisted_in_the_store() {
-        let dispatch_id = DispatchId::new();
         let (tx, rx) = channel::<Event>(8);
         let (mut store, _reactive_rx) = Store::new(rx, vec![], vec![], event_log());
         let mut notifier = store.notifier();
@@ -1478,7 +1477,7 @@ mod tests {
             device_id: "device".to_string(),
             property_id: PropertyLocator::Name("on".to_string()),
             value: true,
-            initiated_by: InitiatedBy::Hearth(dispatch_id),
+            initiated_by: InitiatedBy::Hearth(DispatchId::new()),
             at: at(),
             device_reached: true,
         })
@@ -1635,7 +1634,6 @@ mod tests {
 
     #[tokio::test]
     async fn reactive_update_reports_no_change_when_the_event_is_rejected() {
-        let dispatch_id = DispatchId::new();
         let (tx, rx) = channel::<Event>(8);
         let (mut store, mut reactive_rx) = Store::new(rx, vec![], vec![], event_log());
 
@@ -1648,7 +1646,7 @@ mod tests {
             device_id: "unknown".to_string(),
             property_id: PropertyLocator::Name("on".to_string()),
             value: true,
-            initiated_by: InitiatedBy::Hearth(dispatch_id),
+            initiated_by: InitiatedBy::Hearth(DispatchId::new()),
             at: at(),
             device_reached: false,
         })

@@ -80,7 +80,6 @@ mod tests {
 
     #[test]
     fn maps_no_changes() {
-        let dispatch_id = DispatchId::new();
         let light_changed = LightChanged {
             id: "42".to_string(),
             owner: HueOwner { rid: "84a3be14-5d90-4165-ac64-818b7981bb32".to_string(), rtype: "device".to_string() },
@@ -90,7 +89,7 @@ mod tests {
             color: None,
         };
 
-        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth(dispatch_id), at());
+        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth(DispatchId::new()), at());
         assert_eq!(result.len(), 0);
     }
 
@@ -177,7 +176,6 @@ mod tests {
 
     #[test]
     fn ignores_color_temperature_if_mirek_is_invalid() {
-        let dispatch_id = DispatchId::new();
         let light_changed = LightChanged {
             id: "42".to_string(),
             owner: HueOwner { rid: "84a3be14-5d90-4165-ac64-818b7981bb32".to_string(), rtype: "device".to_string() },
@@ -187,7 +185,7 @@ mod tests {
             color: None,
         };
 
-        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth(dispatch_id), at());
+        let result = map_light_changed_property(light_changed, InitiatedBy::Hearth(DispatchId::new()), at());
         assert_eq!(result.len(), 0);
     }
 

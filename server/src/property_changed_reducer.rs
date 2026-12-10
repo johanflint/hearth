@@ -118,13 +118,12 @@ mod tests {
 
     #[test]
     fn reduce_returns_error_if_the_device_is_unknown() {
-        let dispatch_id = DispatchId::new();
         let mut devices = create_devices();
         let result = reduce_property_changed_event(
             &mut devices,
             "unknown",
             "on",
-            InitiatedBy::Hearth(dispatch_id),
+            InitiatedBy::Hearth(DispatchId::new()),
             at(),
             false,
             |_: &mut BooleanProperty| Ok(()),
@@ -136,13 +135,12 @@ mod tests {
 
     #[test]
     fn reduce_returns_error_if_the_property_is_unknown() {
-        let dispatch_id = DispatchId::new();
         let mut devices = create_devices();
         let result = reduce_property_changed_event(
             &mut devices,
             DEVICE_ID,
             "unknown",
-            InitiatedBy::Hearth(dispatch_id),
+            InitiatedBy::Hearth(DispatchId::new()),
             at(),
             false,
             |_: &mut BooleanProperty| Ok(()),
@@ -157,13 +155,12 @@ mod tests {
 
     #[test]
     fn reduce_returns_error_if_the_property_type_is_incorrect() {
-        let dispatch_id = DispatchId::new();
         let mut devices = create_devices();
         let result = reduce_property_changed_event(
             &mut devices,
             DEVICE_ID,
             "on",
-            InitiatedBy::Hearth(dispatch_id),
+            InitiatedBy::Hearth(DispatchId::new()),
             at(),
             false,
             |_: &mut NumberProperty| Ok(()),
@@ -182,13 +179,12 @@ mod tests {
 
     #[test]
     fn reduce_returns_error_if_the_lambda_returns_an_error() {
-        let dispatch_id = DispatchId::new();
         let mut devices = create_devices();
         let result = reduce_property_changed_event(
             &mut devices,
             DEVICE_ID,
             "on",
-            InitiatedBy::Hearth(dispatch_id),
+            InitiatedBy::Hearth(DispatchId::new()),
             at(),
             false,
             |_: &mut BooleanProperty| Err(PropertyError::ReadOnly),

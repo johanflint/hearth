@@ -143,6 +143,15 @@ mod tests {
     }
 
     #[test]
+    fn maps_a_device_as_seen_now() {
+        let before = Utc::now();
+
+        let device = map_shelly(&probed_plus_1()).unwrap();
+
+        assert!(device.last_seen.is_some_and(|last_seen| before <= last_seen && last_seen <= Utc::now()));
+    }
+
+    #[test]
     fn maps_a_switch_to_a_boolean_property_with_the_component_key_as_external_id() {
         let device = map_shelly(&probed_device(PLUS_1_ID, &[ble_component(), switch_component(0, true)])).unwrap();
 

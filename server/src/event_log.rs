@@ -268,12 +268,11 @@ mod tests {
     async fn write_fails_for_a_duplicate_dispatch() {
         let database = Database::open(Path::new(":memory:"), MIGRATIONS).unwrap();
         let id = DispatchId::new();
-        let dispatched = move || EventLogMessage::Dispatched { id, at: Utc::now(), origins: Origins::new() };
 
         let result = database
             .call(move |conn| {
-                write(conn, dispatched())?;
-                write(conn, dispatched())
+                write(conn, dispatched(id, Utc::now()))?;
+                write(conn, dispatched(id, Utc::now()))
             })
             .await;
 
@@ -487,5 +486,46 @@ mod tests {
 
         let kept = vec!["2026-01-02T03:04:05+00:00".to_string(), "2026-01-02T03:04:05.250+00:00".to_string()];
         assert_eq!((deleted, dispatches, events), (2, kept.clone(), kept));
+    }
+
+    fn dispatched(id: DispatchId, at: DateTime<Utc>) -> EventLogMessage {
+        EventLogMessage::Dispatched { id, at, origins: Origins::new() }
+    }
+
+    fn select_dispatch_ids(conn: &mut Connection) -> Result<Vec<String>, EventLogError> {
+        let mut statement = conn.prepare("SELECT id FROM dispatches ORDER BY rowid").map_err(DatabaseError::from)?;
+        let rows = statement.query_map([], |row| row.get(0)).map_err(DatabaseError::from)?;
+        Ok(rows.collect::<Result<_, _>>().map_err(DatabaseError::from)?)
+    }
+
+    #[tokio::test]
+    async fn receive_prunes_before_the_first_write() {
+        let database = Database::open(Path::new(":memory:"), MIGRATIONS).unwrap();
+        let (expired, recent) = (DispatchId::new(), DispatchId::new());
+        database.call(move |conn| write(conn, dispatched(expired, Utc::now() - TimeDelta::days(2)))).await.unwrap();
+        let (tx, rx) = mpsc::channel(BUFFER_SIZE);
+        send(&tx, dispatched(recent, Utc::now()));
+        drop(tx);
+
+        receive(database.clone(), rx, TimeDelta::days(1)).await;
+
+        let ids = database.call(select_dispatch_ids).await.unwrap();
+        assert_eq!(ids, vec![recent.to_string()]);
+    }
+
+    #[tokio::test]
+    async fn receive_keeps_writing_after_a_failed_write() {
+        let database = Database::open(Path::new(":memory:"), MIGRATIONS).unwrap();
+        let (first, second) = (DispatchId::new(), DispatchId::new());
+        let (tx, rx) = mpsc::channel(BUFFER_SIZE);
+        send(&tx, dispatched(first, Utc::now()));
+        send(&tx, dispatched(first, Utc::now())); // A duplicate id, so this write fails
+        send(&tx, dispatched(second, Utc::now()));
+        drop(tx);
+
+        receive(database.clone(), rx, TimeDelta::days(1)).await;
+
+        let ids = database.call(select_dispatch_ids).await.unwrap();
+        assert_eq!(ids, vec![first.to_string(), second.to_string()]);
     }
 }
