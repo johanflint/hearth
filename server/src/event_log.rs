@@ -164,7 +164,7 @@ pub const MIGRATIONS: &[&str] = &[
         origins TEXT NOT NULL            -- JSON: device → property → flow ids
     );
     CREATE TABLE events (
-        id INTEGER PRIMARY KEY,
+        id INTEGER PRIMARY KEY AUTOINCREMENT,  -- never reused, so ids stay valid as cursors after pruning
         at TEXT NOT NULL,
         kind TEXT NOT NULL,              -- property_changed, command_failed, flow_failed
         device_id TEXT,
@@ -486,6 +486,25 @@ mod tests {
 
         let kept = vec!["2026-01-02T03:04:05+00:00".to_string(), "2026-01-02T03:04:05.250+00:00".to_string()];
         assert_eq!((deleted, dispatches, events), (2, kept.clone(), kept));
+    }
+
+    #[tokio::test]
+    async fn write_does_not_reuse_the_ids_of_pruned_events() {
+        let database = Database::open(Path::new(":memory:"), MIGRATIONS).unwrap();
+
+        let id = database
+            .call(|conn| {
+                write(conn, property_changed(InitiatedBy::Device))?;
+                write(conn, property_changed(InitiatedBy::Device))?;
+                prune(conn, at("2026-01-03T00:00:00Z"))?;
+                write(conn, property_changed(InitiatedBy::Device))?;
+                conn.query_row("SELECT id FROM events", [], |row| row.get::<_, i64>(0))
+                    .map_err(|e| EventLogError::Database(e.into()))
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(id, 3);
     }
 
     fn dispatched(id: DispatchId, at: DateTime<Utc>) -> EventLogMessage {
