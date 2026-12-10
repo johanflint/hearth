@@ -1,3 +1,4 @@
+mod event_response;
 mod list_event_log;
 
 use crate::api::ApiState;

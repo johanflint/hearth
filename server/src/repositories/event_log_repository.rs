@@ -1,6 +1,9 @@
 use crate::database::{Database, DatabaseError};
+use crate::domain::{DispatchId, FailureReason, InitiatedBy};
 use chrono::{DateTime, Utc};
+use rusqlite::types::Type;
 use rusqlite::{Row, params};
+use std::error::Error;
 use thiserror::Error;
 
 const COLUMNS: &str = "id, at, kind, device_id, property_id, old_value, new_value, initiated_by, dispatch_id, \
@@ -47,49 +50,136 @@ impl EventLogRepository {
     }
 }
 
+// Maps the text that `event_log::write` stores back to the types; its round-trip tests keep both sides in sync
 fn row_to_stored_event(row: &Row) -> rusqlite::Result<StoredEvent> {
-    let at: String = row.get(1)?;
-    let at = DateTime::parse_from_rfc3339(&at)
-        .map(|dt| dt.with_timezone(&Utc))
-        .map_err(|err| rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, Box::new(err)))?;
+    let at: String = row.get("at")?;
+    let at = DateTime::parse_from_rfc3339(&at).map_err(|err| conversion_failure(row, "at", err))?.to_utc();
 
-    Ok(StoredEvent {
-        id: row.get(0)?,
-        at,
-        kind: row.get(2)?,
-        device_id: row.get(3)?,
-        property_id: row.get(4)?,
-        old_value: row.get(5)?,
-        new_value: row.get(6)?,
-        initiated_by: row.get(7)?,
-        dispatch_id: row.get(8)?,
-        integration: row.get(9)?,
-        reason: row.get(10)?,
-        flow_id: row.get(11)?,
-        triggered_by: row.get(12)?,
-        node_id: row.get(13)?,
-        detail: row.get(14)?,
-    })
+    let kind: String = row.get("kind")?;
+    let kind = match kind.as_str() {
+        "property_changed" => StoredEventKind::PropertyChanged {
+            device_id: row.get("device_id")?,
+            property_id: row.get("property_id")?,
+            old_value: row.get("old_value")?,
+            new_value: row.get("new_value")?,
+            initiated_by: initiated_by(row)?,
+        },
+        "command_failed" => StoredEventKind::CommandFailed {
+            device_id: row.get("device_id")?,
+            dispatch_id: dispatch_id(row)?,
+            integration: row.get("integration")?,
+            reason: reason(row)?,
+            detail: row.get("detail")?,
+        },
+        "flow_failed" => StoredEventKind::FlowFailed {
+            flow_id: row.get("flow_id")?,
+            trigger: trigger(row)?,
+            detail: row.get("detail")?,
+        },
+        other => return Err(conversion_failure(row, "kind", UnknownValue(other.to_string()))),
+    };
+
+    Ok(StoredEvent { id: row.get("id")?, at, kind })
 }
 
-/// A row of the events table; which fields are set depends on the kind, see `event_log::MIGRATIONS`
+fn initiated_by(row: &Row) -> rusqlite::Result<InitiatedBy> {
+    let initiated_by: String = row.get("initiated_by")?;
+    match initiated_by.as_str() {
+        "hearth" => Ok(InitiatedBy::Hearth(dispatch_id(row)?)),
+        "external" => Ok(InitiatedBy::External),
+        "device" => Ok(InitiatedBy::Device),
+        other => Err(conversion_failure(row, "initiated_by", UnknownValue(other.to_string()))),
+    }
+}
+
+fn dispatch_id(row: &Row) -> rusqlite::Result<DispatchId> {
+    let dispatch_id: String = row.get("dispatch_id")?;
+    dispatch_id.parse().map_err(|err| conversion_failure(row, "dispatch_id", err))
+}
+
+fn reason(row: &Row) -> rusqlite::Result<FailureReason> {
+    let reason: String = row.get("reason")?;
+    match reason.as_str() {
+        "timeout" => Ok(FailureReason::Timeout),
+        "unreachable" => Ok(FailureReason::Unreachable),
+        "rate_limited" => Ok(FailureReason::RateLimited),
+        "rejected" => Ok(FailureReason::Rejected),
+        other => Err(conversion_failure(row, "reason", UnknownValue(other.to_string()))),
+    }
+}
+
+fn trigger(row: &Row) -> rusqlite::Result<StoredTrigger> {
+    let triggered_by: String = row.get("triggered_by")?;
+    match triggered_by.as_str() {
+        "schedule" => Ok(StoredTrigger::Schedule),
+        "store_change" => {
+            // The device and property are written together, so the device tells whether there was a change
+            let device_id: Option<String> = row.get("device_id")?;
+            let changed = match device_id {
+                Some(device_id) => Some(ChangedProperty { device_id, property_id: row.get("property_id")? }),
+                None => None,
+            };
+            Ok(StoredTrigger::StoreChange(changed))
+        }
+        "wake" => Ok(StoredTrigger::Wake { node_id: row.get("node_id")? }),
+        other => Err(conversion_failure(row, "triggered_by", UnknownValue(other.to_string()))),
+    }
+}
+
+/// Fails like rusqlite does for a value it can't convert, so every unreadable column is reported the same way
+fn conversion_failure(row: &Row, column: &str, err: impl Error + Send + Sync + 'static) -> rusqlite::Error {
+    match row.as_ref().column_index(column) {
+        Ok(index) => rusqlite::Error::FromSqlConversionFailure(index, Type::Text, Box::new(err)),
+        Err(err) => err,
+    }
+}
+
+#[derive(Error, Debug)]
+#[error("unknown value '{0}'")]
+struct UnknownValue(String);
+
 #[derive(Debug, PartialEq)]
 pub struct StoredEvent {
     pub id: i64,
     pub at: DateTime<Utc>,
-    pub kind: String,
-    pub device_id: Option<String>,
-    pub property_id: Option<String>,
-    pub old_value: Option<String>,
-    pub new_value: Option<String>,
-    pub initiated_by: String,
-    pub dispatch_id: Option<String>,
-    pub integration: Option<String>,
-    pub reason: Option<String>,
-    pub flow_id: Option<String>,
-    pub triggered_by: Option<String>,
-    pub node_id: Option<String>,
-    pub detail: Option<String>,
+    pub kind: StoredEventKind,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum StoredEventKind {
+    PropertyChanged {
+        device_id: String,
+        property_id: String,
+        old_value: Option<String>,
+        new_value: String,
+        initiated_by: InitiatedBy,
+    },
+    CommandFailed {
+        device_id: String,
+        dispatch_id: DispatchId,
+        integration: String,
+        reason: FailureReason,
+        detail: String,
+    },
+    FlowFailed {
+        flow_id: String,
+        trigger: StoredTrigger,
+        detail: String,
+    },
+}
+
+/// What made the failed flow run. Unlike `FlowTrigger`, the change has no `initiated_by` as it isn't stored.
+#[derive(Debug, PartialEq)]
+pub enum StoredTrigger {
+    Schedule,
+    StoreChange(Option<ChangedProperty>),
+    Wake { node_id: String },
+}
+
+#[derive(Debug, PartialEq)]
+pub struct ChangedProperty {
+    pub device_id: String,
+    pub property_id: String,
 }
 
 #[derive(Error, Debug)]
@@ -104,6 +194,7 @@ pub enum EventLogRepositoryError {
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
+    use rstest::rstest;
     use std::path::Path;
 
     fn open_in_memory() -> EventLogRepository {
@@ -125,12 +216,12 @@ mod tests {
     async fn insert_five_events(repository: &EventLogRepository) {
         execute(
             repository,
-            "INSERT INTO events (id, at, kind, initiated_by) VALUES
-                (1, '2026-12-07T21:00:01+00:00', 'property_changed', 'device'),
-                (2, '2026-12-07T21:00:02+00:00', 'property_changed', 'device'),
-                (3, '2026-12-07T21:00:03+00:00', 'property_changed', 'device'),
-                (4, '2026-12-07T21:00:04+00:00', 'property_changed', 'device'),
-                (5, '2026-12-07T21:00:05+00:00', 'property_changed', 'device');",
+            "INSERT INTO events (id, at, kind, device_id, property_id, new_value, initiated_by) VALUES
+                (1, '2026-12-07T21:00:01+00:00', 'property_changed', 'lamp', 'on', 'true', 'device'),
+                (2, '2026-12-07T21:00:02+00:00', 'property_changed', 'lamp', 'on', 'false', 'device'),
+                (3, '2026-12-07T21:00:03+00:00', 'property_changed', 'lamp', 'on', 'true', 'device'),
+                (4, '2026-12-07T21:00:04+00:00', 'property_changed', 'lamp', 'on', 'false', 'device'),
+                (5, '2026-12-07T21:00:05+00:00', 'property_changed', 'lamp', 'on', 'true', 'device');",
         )
         .await;
     }
@@ -209,56 +300,65 @@ mod tests {
         assert!(events.is_empty());
     }
 
+    #[rstest]
+    #[case::invalid_moment(
+        "INSERT INTO events (at, kind, device_id, property_id, new_value, initiated_by)
+         VALUES ('yesterday', 'property_changed', 'lamp', 'on', 'true', 'device');",
+        1
+    )]
+    #[case::unknown_kind(
+        "INSERT INTO events (at, kind, initiated_by) VALUES ('2026-12-07T21:00:00+00:00', 'unknown', 'device');",
+        2
+    )]
+    #[case::unknown_initiator(
+        "INSERT INTO events (at, kind, device_id, property_id, new_value, initiated_by)
+         VALUES ('2026-12-07T21:00:00+00:00', 'property_changed', 'lamp', 'on', 'true', 'nobody');",
+        7
+    )]
+    #[case::invalid_dispatch_id(
+        "INSERT INTO events (at, kind, device_id, property_id, new_value, initiated_by, dispatch_id)
+         VALUES ('2026-12-07T21:00:00+00:00', 'property_changed', 'lamp', 'on', 'true', 'hearth', 'dispatch');",
+        8
+    )]
+    #[case::unknown_reason(
+        "INSERT INTO events (at, kind, device_id, initiated_by, dispatch_id, integration, reason, detail)
+         VALUES ('2026-12-07T21:00:00+00:00', 'command_failed', 'lamp', 'hearth',
+                 '01939e6a-0000-7000-8000-000000000000', 'hue', 'tired', 'detail');",
+        10
+    )]
+    #[case::unknown_trigger(
+        "INSERT INTO events (at, kind, initiated_by, flow_id, triggered_by, detail)
+         VALUES ('2026-12-07T21:00:00+00:00', 'flow_failed', 'hearth', 'night', 'moon', 'detail');",
+        12
+    )]
     #[tokio::test]
-    async fn list_maps_every_column() {
+    async fn list_fails_for_an_unreadable_value(#[case] sql: &'static str, #[case] column: usize) {
         let repository = open_in_memory();
-        execute(
-            &repository,
-            "INSERT INTO events (id, at, kind, device_id, property_id, old_value, new_value, initiated_by, dispatch_id,
-                                 integration, reason, flow_id, triggered_by, node_id, detail)
-             VALUES (1, '2026-12-07T21:00:00+00:00', 'kind', 'device', 'property', 'old', 'new', 'hearth', 'dispatch',
-                     'integration', 'reason', 'flow', 'trigger', 'node', 'detail');",
-        )
-        .await;
+        execute(&repository, sql).await;
 
-        let events = repository.list_before(None, 10).await.expect("list succeeded");
+        let result = repository.list_before(None, 10).await;
 
-        assert_eq!(
-            events,
-            vec![StoredEvent {
-                id: 1,
-                at: "2026-12-07T21:00:00Z".parse().unwrap(),
-                kind: "kind".to_string(),
-                device_id: Some("device".to_string()),
-                property_id: Some("property".to_string()),
-                old_value: Some("old".to_string()),
-                new_value: Some("new".to_string()),
-                initiated_by: "hearth".to_string(),
-                dispatch_id: Some("dispatch".to_string()),
-                integration: Some("integration".to_string()),
-                reason: Some("reason".to_string()),
-                flow_id: Some("flow".to_string()),
-                triggered_by: Some("trigger".to_string()),
-                node_id: Some("node".to_string()),
-                detail: Some("detail".to_string()),
-            }]
+        assert!(
+            matches!(result, Err(EventLogRepositoryError::Sqlite(rusqlite::Error::FromSqlConversionFailure(index, ..))) if index == column),
+            "unexpected result: {result:?}"
         );
     }
 
     #[tokio::test]
-    async fn list_fails_for_an_invalid_moment() {
+    async fn list_fails_for_a_missing_value_its_kind_requires() {
         let repository = open_in_memory();
         execute(
             &repository,
-            "INSERT INTO events (id, at, kind, initiated_by) VALUES (1, 'yesterday', 'property_changed', 'device');",
+            "INSERT INTO events (at, kind, property_id, new_value, initiated_by)
+             VALUES ('2026-12-07T21:00:00+00:00', 'property_changed', 'on', 'true', 'device');",
         )
         .await;
 
         let result = repository.list_before(None, 10).await;
 
-        assert!(matches!(
-            result,
-            Err(EventLogRepositoryError::Sqlite(rusqlite::Error::FromSqlConversionFailure(1, ..)))
-        ));
+        assert!(
+            matches!(result, Err(EventLogRepositoryError::Sqlite(rusqlite::Error::InvalidColumnType(3, ..)))),
+            "unexpected result: {result:?}"
+        );
     }
 }

@@ -1,13 +1,12 @@
 use crate::api::ApiState;
 use crate::api::error::ErrorResponse;
-use crate::repositories::StoredEvent;
+use crate::api::event_log::event_response::EventResponse;
 use crate::services::ListEventsError;
 use axum::Json;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use tracing::error;
 
@@ -66,48 +65,6 @@ struct ListEventLogResponse {
     next_before: Option<i64>,
 }
 
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct EventResponse {
-    id: i64,
-    at: DateTime<Utc>,
-    kind: String,
-    device_id: Option<String>,
-    property_id: Option<String>,
-    old_value: Option<String>,
-    new_value: Option<String>,
-    initiated_by: String,
-    dispatch_id: Option<String>,
-    integration: Option<String>,
-    reason: Option<String>,
-    flow_id: Option<String>,
-    triggered_by: Option<String>,
-    node_id: Option<String>,
-    detail: Option<String>,
-}
-
-impl From<StoredEvent> for EventResponse {
-    fn from(event: StoredEvent) -> Self {
-        EventResponse {
-            id: event.id,
-            at: event.at,
-            kind: event.kind,
-            device_id: event.device_id,
-            property_id: event.property_id,
-            old_value: event.old_value,
-            new_value: event.new_value,
-            initiated_by: event.initiated_by,
-            dispatch_id: event.dispatch_id,
-            integration: event.integration,
-            reason: event.reason,
-            flow_id: event.flow_id,
-            triggered_by: event.triggered_by,
-            node_id: event.node_id,
-            detail: event.detail,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -128,20 +85,21 @@ mod tests {
     }
 
     // Bypasses the event log to write rows directly
-    async fn execute(database: &Database, sql: &'static str) {
-        database.call(move |conn| conn.execute_batch(sql).map_err(DatabaseError::from)).await.expect("execute");
+    async fn execute(database: &Database, sql: &str) {
+        let sql = sql.to_string();
+        database.call(move |conn| conn.execute_batch(&sql).map_err(DatabaseError::from)).await.expect("execute");
     }
 
     // Writes the events with ids 1 to 5
     async fn insert_five_events(database: &Database) {
         execute(
             database,
-            "INSERT INTO events (id, at, kind, initiated_by) VALUES
-                (1, '2026-12-07T21:00:01+00:00', 'property_changed', 'device'),
-                (2, '2026-12-07T21:00:02+00:00', 'property_changed', 'device'),
-                (3, '2026-12-07T21:00:03+00:00', 'property_changed', 'device'),
-                (4, '2026-12-07T21:00:04+00:00', 'property_changed', 'device'),
-                (5, '2026-12-07T21:00:05+00:00', 'property_changed', 'device');",
+            "INSERT INTO events (id, at, kind, device_id, property_id, new_value, initiated_by) VALUES
+                (1, '2026-12-07T21:00:01+00:00', 'property_changed', 'lamp', 'on', 'true', 'device'),
+                (2, '2026-12-07T21:00:02+00:00', 'property_changed', 'lamp', 'on', 'false', 'device'),
+                (3, '2026-12-07T21:00:03+00:00', 'property_changed', 'lamp', 'on', 'true', 'device'),
+                (4, '2026-12-07T21:00:04+00:00', 'property_changed', 'lamp', 'on', 'false', 'device'),
+                (5, '2026-12-07T21:00:05+00:00', 'property_changed', 'lamp', 'on', 'true', 'device');",
         )
         .await;
     }
@@ -160,44 +118,108 @@ mod tests {
         assert_eq!(body_json(response).await, json!({ "events": [], "nextBefore": null }));
     }
 
+    #[rstest]
+    #[case::property_changed_by_hearth(
+        "INSERT INTO events (id, at, kind, device_id, property_id, old_value, new_value, initiated_by, dispatch_id)
+         VALUES (1, '2026-12-07T21:00:00+00:00', 'property_changed', 'lamp', 'on', 'false', 'true', 'hearth',
+                 '01939e6a-0000-7000-8000-000000000000');",
+        json!({
+            "id": 1, "at": "2026-12-07T21:00:00Z", "type": "propertyChanged",
+            "deviceId": "lamp", "propertyId": "on", "oldValue": "false", "newValue": "true",
+            "initiatedBy": { "type": "hearth", "dispatchId": "01939e6a-0000-7000-8000-000000000000" }
+        })
+    )]
+    #[case::property_changed_externally(
+        "INSERT INTO events (id, at, kind, device_id, property_id, new_value, initiated_by)
+         VALUES (1, '2026-12-07T21:00:00+00:00', 'property_changed', 'lamp', 'on', 'true', 'external');",
+        json!({
+            "id": 1, "at": "2026-12-07T21:00:00Z", "type": "propertyChanged",
+            "deviceId": "lamp", "propertyId": "on", "oldValue": null, "newValue": "true",
+            "initiatedBy": { "type": "external" }
+        })
+    )]
+    #[case::property_changed_by_the_device(
+        "INSERT INTO events (id, at, kind, device_id, property_id, old_value, new_value, initiated_by)
+         VALUES (1, '2026-12-07T21:00:00+00:00', 'property_changed', 'lamp', 'on', 'false', 'true', 'device');",
+        json!({
+            "id": 1, "at": "2026-12-07T21:00:00Z", "type": "propertyChanged",
+            "deviceId": "lamp", "propertyId": "on", "oldValue": "false", "newValue": "true",
+            "initiatedBy": { "type": "device" }
+        })
+    )]
+    #[case::command_failed(
+        "INSERT INTO events (id, at, kind, device_id, initiated_by, dispatch_id, integration, reason, detail)
+         VALUES (1, '2026-12-07T21:00:00+00:00', 'command_failed', 'lamp', 'hearth',
+                 '01939e6a-0000-7000-8000-000000000000', 'hue', 'timeout', 'no answer');",
+        json!({
+            "id": 1, "at": "2026-12-07T21:00:00Z", "type": "commandFailed",
+            "deviceId": "lamp", "dispatchId": "01939e6a-0000-7000-8000-000000000000", "integration": "hue",
+            "reason": "timeout", "detail": "no answer"
+        })
+    )]
+    #[case::flow_failed_on_its_schedule(
+        "INSERT INTO events (id, at, kind, initiated_by, flow_id, triggered_by, detail)
+         VALUES (1, '2026-12-07T21:00:00+00:00', 'flow_failed', 'hearth', 'night', 'schedule', 'broken');",
+        json!({
+            "id": 1, "at": "2026-12-07T21:00:00Z", "type": "flowFailed",
+            "flowId": "night", "trigger": { "type": "schedule" }, "detail": "broken"
+        })
+    )]
+    #[case::flow_failed_on_a_property_change(
+        "INSERT INTO events (id, at, kind, device_id, property_id, initiated_by, flow_id, triggered_by, detail)
+         VALUES (1, '2026-12-07T21:00:00+00:00', 'flow_failed', 'lamp', 'on', 'hearth', 'night', 'store_change',
+                 'broken');",
+        json!({
+            "id": 1, "at": "2026-12-07T21:00:00Z", "type": "flowFailed", "flowId": "night",
+            "trigger": { "type": "storeChange", "changed": { "deviceId": "lamp", "propertyId": "on" } },
+            "detail": "broken"
+        })
+    )]
+    #[case::flow_failed_on_a_store_change_without_a_property(
+        "INSERT INTO events (id, at, kind, initiated_by, flow_id, triggered_by, detail)
+         VALUES (1, '2026-12-07T21:00:00+00:00', 'flow_failed', 'hearth', 'night', 'store_change', 'broken');",
+        json!({
+            "id": 1, "at": "2026-12-07T21:00:00Z", "type": "flowFailed",
+            "flowId": "night", "trigger": { "type": "storeChange", "changed": null }, "detail": "broken"
+        })
+    )]
+    #[case::flow_failed_after_waking(
+        "INSERT INTO events (id, at, kind, initiated_by, flow_id, triggered_by, node_id, detail)
+         VALUES (1, '2026-12-07T21:00:00+00:00', 'flow_failed', 'hearth', 'night', 'wake', 'n3', 'broken');",
+        json!({
+            "id": 1, "at": "2026-12-07T21:00:00Z", "type": "flowFailed",
+            "flowId": "night", "trigger": { "type": "wake", "nodeId": "n3" }, "detail": "broken"
+        })
+    )]
     #[tokio::test]
-    async fn list_event_log_returns_an_event_with_camel_case_fields() {
+    async fn list_event_log_returns_the_fields_of_the_event_type(#[case] sql: &'static str, #[case] expected: Value) {
         let (state, event_log_database) = create_state_with_event_log();
-        execute(
-            &event_log_database,
-            "INSERT INTO events (id, at, kind, device_id, property_id, old_value, new_value, initiated_by, dispatch_id,
-                                 integration, reason, flow_id, triggered_by, node_id, detail)
-             VALUES (1, '2026-12-07T21:00:00+00:00', 'kind', 'device', 'property', 'old', 'new', 'hearth', 'dispatch',
-                     'integration', 'reason', 'flow', 'trigger', 'node', 'detail');",
-        )
-        .await;
+        execute(&event_log_database, sql).await;
 
         let response = call_list_event_log(state, "").await;
 
         assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(
-            body_json(response).await,
-            json!({
-                "events": [{
-                    "id": 1,
-                    "at": "2026-12-07T21:00:00Z",
-                    "kind": "kind",
-                    "deviceId": "device",
-                    "propertyId": "property",
-                    "oldValue": "old",
-                    "newValue": "new",
-                    "initiatedBy": "hearth",
-                    "dispatchId": "dispatch",
-                    "integration": "integration",
-                    "reason": "reason",
-                    "flowId": "flow",
-                    "triggeredBy": "trigger",
-                    "nodeId": "node",
-                    "detail": "detail"
-                }],
-                "nextBefore": null
-            })
+        assert_eq!(body_json(response).await, json!({ "events": [expected], "nextBefore": null }));
+    }
+
+    #[rstest]
+    #[case::timeout("timeout", "timeout")]
+    #[case::unreachable("unreachable", "unreachable")]
+    #[case::rate_limited("rate_limited", "rateLimited")]
+    #[case::rejected("rejected", "rejected")]
+    #[tokio::test]
+    async fn list_event_log_returns_the_reason_of_a_failed_command(#[case] stored: &str, #[case] expected: &str) {
+        let (state, event_log_database) = create_state_with_event_log();
+        let sql = format!(
+            "INSERT INTO events (at, kind, device_id, initiated_by, dispatch_id, integration, reason, detail)
+             VALUES ('2026-12-07T21:00:00+00:00', 'command_failed', 'lamp', 'hearth',
+                     '01939e6a-0000-7000-8000-000000000000', 'hue', '{stored}', 'detail');"
         );
+        execute(&event_log_database, &sql).await;
+
+        let response = call_list_event_log(state, "").await;
+
+        assert_eq!(body_json(response).await["events"][0]["reason"], expected);
     }
 
     #[tokio::test]

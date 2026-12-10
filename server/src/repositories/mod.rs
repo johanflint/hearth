@@ -6,7 +6,9 @@ mod token_repository;
 mod user_repository;
 mod zone_repository;
 
-pub use event_log_repository::{EventLogRepository, EventLogRepositoryError, StoredEvent};
+pub use event_log_repository::{
+    ChangedProperty, EventLogRepository, EventLogRepositoryError, StoredEvent, StoredEventKind, StoredTrigger,
+};
 pub use flow_repository::{
     FlowDeleteError, FlowInsertError, FlowRepository, FlowRepositoryError, FlowUpdateError, StoredFlow,
 };

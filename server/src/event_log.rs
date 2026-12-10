@@ -188,6 +188,7 @@ pub const MIGRATIONS: &[&str] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::repositories::{ChangedProperty, EventLogRepository, StoredEvent, StoredEventKind, StoredTrigger};
     use crate::store::PropertyChange;
     use pretty_assertions::assert_eq;
     use rstest::rstest;
@@ -444,6 +445,113 @@ mod tests {
                 "flow failed".to_string(),
             )
         );
+    }
+
+    fn dispatch_id() -> DispatchId {
+        "01939e6a-0000-7000-8000-000000000000".parse().unwrap()
+    }
+
+    fn command_failed(reason: FailureReason) -> EventLogMessage {
+        EventLogMessage::CommandFailed {
+            at: at("2026-01-02T03:04:05Z"),
+            dispatch_id: dispatch_id(),
+            integration: "hue",
+            device_id: "device_id".to_string(),
+            reason,
+            detail: "detail".to_string(),
+        }
+    }
+
+    fn flow_failed(trigger: FlowTrigger) -> EventLogMessage {
+        EventLogMessage::FlowFailed {
+            at: at("2026-01-02T03:04:05Z"),
+            flow_id: "flow_id".to_string(),
+            trigger,
+            detail: "detail".to_string(),
+        }
+    }
+
+    fn stored_property_change(initiated_by: InitiatedBy) -> StoredEventKind {
+        StoredEventKind::PropertyChanged {
+            device_id: "device_id".to_string(),
+            property_id: "on".to_string(),
+            old_value: Some("false".to_string()),
+            new_value: "true".to_string(),
+            initiated_by,
+        }
+    }
+
+    fn stored_command_failure(reason: FailureReason) -> StoredEventKind {
+        StoredEventKind::CommandFailed {
+            device_id: "device_id".to_string(),
+            dispatch_id: dispatch_id(),
+            integration: "hue".to_string(),
+            reason,
+            detail: "detail".to_string(),
+        }
+    }
+
+    fn stored_flow_failure(trigger: StoredTrigger) -> StoredEventKind {
+        StoredEventKind::FlowFailed { flow_id: "flow_id".to_string(), trigger, detail: "detail".to_string() }
+    }
+
+    #[rstest]
+    #[case::property_changed_by_hearth(
+        property_changed(InitiatedBy::Hearth(dispatch_id())),
+        stored_property_change(InitiatedBy::Hearth(dispatch_id()))
+    )]
+    #[case::property_changed_externally(
+        property_changed(InitiatedBy::External),
+        stored_property_change(InitiatedBy::External)
+    )]
+    #[case::property_changed_by_the_device(
+        property_changed(InitiatedBy::Device),
+        stored_property_change(InitiatedBy::Device)
+    )]
+    #[case::command_timed_out(command_failed(FailureReason::Timeout), stored_command_failure(FailureReason::Timeout))]
+    #[case::command_unreachable(
+        command_failed(FailureReason::Unreachable),
+        stored_command_failure(FailureReason::Unreachable)
+    )]
+    #[case::command_rate_limited(
+        command_failed(FailureReason::RateLimited),
+        stored_command_failure(FailureReason::RateLimited)
+    )]
+    #[case::command_rejected(command_failed(FailureReason::Rejected), stored_command_failure(FailureReason::Rejected))]
+    #[case::flow_failed_on_its_schedule(
+        flow_failed(FlowTrigger::Schedule),
+        stored_flow_failure(StoredTrigger::Schedule)
+    )]
+    #[case::flow_failed_on_a_property_change(
+        flow_failed(FlowTrigger::StoreChange(Some(PropertyChange {
+            device_id: "device_id".to_string(),
+            property_id: "on".to_string(),
+            initiated_by: InitiatedBy::Device,
+        }))),
+        stored_flow_failure(StoredTrigger::StoreChange(Some(ChangedProperty {
+            device_id: "device_id".to_string(),
+            property_id: "on".to_string(),
+        })))
+    )]
+    #[case::flow_failed_on_a_store_change_without_a_property(
+        flow_failed(FlowTrigger::StoreChange(None)),
+        stored_flow_failure(StoredTrigger::StoreChange(None))
+    )]
+    #[case::flow_failed_after_waking(
+        flow_failed(FlowTrigger::Wake { node_id: "sleep".to_string() }),
+        stored_flow_failure(StoredTrigger::Wake { node_id: "sleep".to_string() })
+    )]
+    #[tokio::test]
+    async fn write_stores_what_the_repository_reads_back(
+        #[case] message: EventLogMessage,
+        #[case] expected: StoredEventKind,
+    ) {
+        let database = Database::open(Path::new(":memory:"), MIGRATIONS).unwrap();
+        database.call(move |conn| write(conn, message)).await.unwrap();
+
+        let events = EventLogRepository::new(database).list_after(0, 10).await.unwrap();
+
+        assert_eq!(events, vec![StoredEvent { id: 1, at: at("2026-01-02T03:04:05Z"), kind: expected }]);
     }
 
     fn at(rfc3339: &str) -> DateTime<Utc> {
