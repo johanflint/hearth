@@ -1,6 +1,7 @@
 use crate::api::ApiState;
 use crate::api::error::ErrorResponse;
 use crate::api::event_log::event_response::EventResponse;
+use crate::repositories::{EventFilter, EventKind};
 use crate::services::ListEventsError;
 use axum::Json;
 use axum::extract::rejection::QueryRejection;
@@ -17,14 +18,16 @@ pub(super) async fn list_event_log(
     query: Result<Query<ListEventLogQuery>, QueryRejection>,
     State(state): State<ApiState>,
 ) -> Result<Response, Response> {
-    let Query(ListEventLogQuery { before, limit }) = query.map_err(invalid_query)?;
+    let Query(ListEventLogQuery { before, limit, device_id, flow_id, kind }) = query.map_err(invalid_query)?;
     let limit = limit.unwrap_or(DEFAULT_LIMIT);
     if !(1..=MAX_LIMIT).contains(&limit) {
         return Err(invalid_limit(limit));
     }
 
+    let filter = EventFilter { device_id, flow_id, kind: kind.map(EventKind::from) };
     // Fetch one extra event to know whether an older page exists without a second request
-    let mut stored_events = state.event_log_service.list(before, limit + 1).await.map_err(list_error_response)?;
+    let mut stored_events =
+        state.event_log_service.list(before, limit + 1, &filter).await.map_err(list_error_response)?;
     let has_older_events = stored_events.len() > limit as usize;
     stored_events.truncate(limit as usize);
     let next_before = if has_older_events { stored_events.last().map(|event| event.id) } else { None };
@@ -38,6 +41,30 @@ pub(super) async fn list_event_log(
 pub struct ListEventLogQuery {
     before: Option<i64>,
     limit: Option<u32>,
+    /// Also matches the flow failures that a change of the device triggered
+    device_id: Option<String>,
+    /// Only matches the failures of the flow, not the changes it dispatched
+    flow_id: Option<String>,
+    #[serde(rename = "type")]
+    kind: Option<EventKindFilter>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum EventKindFilter {
+    PropertyChanged,
+    CommandFailed,
+    FlowFailed,
+}
+
+impl From<EventKindFilter> for EventKind {
+    fn from(filter: EventKindFilter) -> Self {
+        match filter {
+            EventKindFilter::PropertyChanged => EventKind::PropertyChanged,
+            EventKindFilter::CommandFailed => EventKind::CommandFailed,
+            EventKindFilter::FlowFailed => EventKind::FlowFailed,
+        }
+    }
 }
 
 fn invalid_query(err: QueryRejection) -> Response {
@@ -100,6 +127,26 @@ mod tests {
                 (3, '2026-12-07T21:00:03+00:00', 'property_changed', 'lamp', 'on', 'true', 'device'),
                 (4, '2026-12-07T21:00:04+00:00', 'property_changed', 'lamp', 'on', 'false', 'device'),
                 (5, '2026-12-07T21:00:05+00:00', 'property_changed', 'lamp', 'on', 'true', 'device');",
+        )
+        .await;
+    }
+
+    // Writes an event of every kind, with flow failure 4 triggered by a change of the lamp
+    async fn insert_events_of_every_kind(database: &Database) {
+        execute(
+            database,
+            "INSERT INTO events (id, at, kind, device_id, property_id, new_value, initiated_by)
+             VALUES (1, '2026-12-07T21:00:01+00:00', 'property_changed', 'lamp', 'on', 'true', 'device');
+             INSERT INTO events (id, at, kind, device_id, initiated_by, dispatch_id, integration, reason, detail)
+             VALUES (2, '2026-12-07T21:00:02+00:00', 'command_failed', 'lamp', 'hearth',
+                     '01939e6a-0000-7000-8000-000000000000', 'hue', 'timeout', 'no answer');
+             INSERT INTO events (id, at, kind, device_id, property_id, new_value, initiated_by)
+             VALUES (3, '2026-12-07T21:00:03+00:00', 'property_changed', 'sensor', 'motion', 'true', 'device');
+             INSERT INTO events (id, at, kind, device_id, property_id, initiated_by, flow_id, triggered_by, detail)
+             VALUES (4, '2026-12-07T21:00:04+00:00', 'flow_failed', 'lamp', 'on', 'hearth', 'night', 'store_change',
+                     'broken');
+             INSERT INTO events (id, at, kind, initiated_by, flow_id, triggered_by, detail)
+             VALUES (5, '2026-12-07T21:00:05+00:00', 'flow_failed', 'hearth', 'morning', 'schedule', 'broken');",
         )
         .await;
     }
@@ -287,6 +334,37 @@ mod tests {
         assert_eq!(body["nextBefore"], Value::Null);
     }
 
+    #[rstest]
+    #[case::device("?deviceId=lamp", vec![4, 2, 1])]
+    #[case::flow("?flowId=night", vec![4])]
+    #[case::property_changed("?type=propertyChanged", vec![3, 1])]
+    #[case::command_failed("?type=commandFailed", vec![2])]
+    #[case::flow_failed("?type=flowFailed", vec![5, 4])]
+    #[case::device_and_type("?deviceId=lamp&type=propertyChanged", vec![1])]
+    #[tokio::test]
+    async fn list_event_log_returns_the_events_matching_the_filter(#[case] query: &str, #[case] expected: Vec<i64>) {
+        let (state, event_log_database) = create_state_with_event_log();
+        insert_events_of_every_kind(&event_log_database).await;
+
+        let response = call_list_event_log(state, query).await;
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(ids(&body_json(response).await), expected);
+    }
+
+    #[tokio::test]
+    async fn list_event_log_returns_a_cursor_to_the_next_page_matching_the_filter() {
+        let (state, event_log_database) = create_state_with_event_log();
+        insert_events_of_every_kind(&event_log_database).await;
+
+        let response = call_list_event_log(state, "?deviceId=lamp&limit=2").await;
+
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = body_json(response).await;
+        assert_eq!(ids(&body), vec![4, 2]);
+        assert_eq!(body["nextBefore"], 2);
+    }
+
     #[tokio::test]
     async fn list_event_log_accepts_the_maximum_limit() {
         let (state, _) = create_state_with_event_log();
@@ -301,6 +379,8 @@ mod tests {
     #[case::limit_above_the_maximum("?limit=501")]
     #[case::negative_limit("?limit=-1")]
     #[case::non_numeric_before("?before=abc")]
+    #[case::unknown_type("?type=unknown")]
+    #[case::stored_type("?type=property_changed")]
     #[tokio::test]
     async fn list_event_log_rejects_an_invalid_query(#[case] query: &str) {
         let (state, _) = create_state_with_event_log();

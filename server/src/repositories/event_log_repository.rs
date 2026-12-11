@@ -1,9 +1,10 @@
 use crate::database::{Database, DatabaseError};
 use crate::domain::{DispatchId, FailureReason, InitiatedBy};
 use chrono::{DateTime, Utc};
-use rusqlite::types::Type;
-use rusqlite::{Row, params};
+use rusqlite::types::{Type, Value};
+use rusqlite::{Row, params_from_iter};
 use std::error::Error;
+use std::str::FromStr;
 use thiserror::Error;
 
 const COLUMNS: &str = "id, at, kind, device_id, property_id, old_value, new_value, initiated_by, dispatch_id, \
@@ -20,34 +21,66 @@ impl EventLogRepository {
         Self { database }
     }
 
-    /// Returns at most `limit` events before the given id, or the latest when there is none, newest first
+    /// Returns at most `limit` events matching the filter before the given id, or the latest when there is none,
+    /// newest first
     pub async fn list_before(
         &self,
         before: Option<i64>,
         limit: u32,
+        filter: &EventFilter,
     ) -> Result<Vec<StoredEvent>, EventLogRepositoryError> {
         let before = before.unwrap_or(i64::MAX);
+        let (conditions, mut values) = conditions("id < ?", before, filter);
+        values.push(limit.into());
         self.database
             .call(move |conn| {
                 let mut statement =
-                    conn.prepare(&format!("SELECT {COLUMNS} FROM events WHERE id < ?1 ORDER BY id DESC LIMIT ?2"))?;
-                let rows = statement.query_map(params![before, limit], row_to_stored_event)?;
+                    conn.prepare(&format!("SELECT {COLUMNS} FROM events WHERE {conditions} ORDER BY id DESC LIMIT ?"))?;
+                let rows = statement.query_map(params_from_iter(values), row_to_stored_event)?;
                 Ok(rows.collect::<Result<Vec<_>, _>>()?)
             })
             .await
     }
 
-    /// Returns at most `limit` events after the given id, oldest first. Starts at the oldest event when the id was pruned.
-    pub async fn list_after(&self, after: i64, limit: u32) -> Result<Vec<StoredEvent>, EventLogRepositoryError> {
+    /// Returns at most `limit` events matching the filter after the given id, oldest first. Starts at the oldest event
+    /// when the id was pruned.
+    pub async fn list_after(
+        &self,
+        after: i64,
+        limit: u32,
+        filter: &EventFilter,
+    ) -> Result<Vec<StoredEvent>, EventLogRepositoryError> {
+        let (conditions, mut values) = conditions("id > ?", after, filter);
+        values.push(limit.into());
         self.database
             .call(move |conn| {
                 let mut statement =
-                    conn.prepare(&format!("SELECT {COLUMNS} FROM events WHERE id > ?1 ORDER BY id LIMIT ?2"))?;
-                let rows = statement.query_map(params![after, limit], row_to_stored_event)?;
+                    conn.prepare(&format!("SELECT {COLUMNS} FROM events WHERE {conditions} ORDER BY id LIMIT ?"))?;
+                let rows = statement.query_map(params_from_iter(values), row_to_stored_event)?;
                 Ok(rows.collect::<Result<Vec<_>, _>>()?)
             })
             .await
     }
+}
+
+// Only adds filters that are set, so SQLite can use their index. Use bare `?` placeholders only: the values
+// bind by position, so append any later ones, like the limit, in the same order.
+fn conditions(cursor: &'static str, cursor_id: i64, filter: &EventFilter) -> (String, Vec<Value>) {
+    let mut conditions = vec![cursor];
+    let mut values = vec![Value::Integer(cursor_id)];
+    if let Some(device_id) = &filter.device_id {
+        conditions.push("device_id = ?");
+        values.push(Value::Text(device_id.clone()));
+    }
+    if let Some(flow_id) = &filter.flow_id {
+        conditions.push("flow_id = ?");
+        values.push(Value::Text(flow_id.clone()));
+    }
+    if let Some(kind) = filter.kind {
+        conditions.push("kind = ?");
+        values.push(Value::Text(kind.as_str().to_string()));
+    }
+    (conditions.join(" AND "), values)
 }
 
 // Maps the text that `event_log::write` stores back to the types; its round-trip tests keep both sides in sync
@@ -56,27 +89,26 @@ fn row_to_stored_event(row: &Row) -> rusqlite::Result<StoredEvent> {
     let at = DateTime::parse_from_rfc3339(&at).map_err(|err| conversion_failure(row, "at", err))?.to_utc();
 
     let kind: String = row.get("kind")?;
-    let kind = match kind.as_str() {
-        "property_changed" => StoredEventKind::PropertyChanged {
+    let kind = match kind.parse().map_err(|err| conversion_failure(row, "kind", err))? {
+        EventKind::PropertyChanged => StoredEventKind::PropertyChanged {
             device_id: row.get("device_id")?,
             property_id: row.get("property_id")?,
             old_value: row.get("old_value")?,
             new_value: row.get("new_value")?,
             initiated_by: initiated_by(row)?,
         },
-        "command_failed" => StoredEventKind::CommandFailed {
+        EventKind::CommandFailed => StoredEventKind::CommandFailed {
             device_id: row.get("device_id")?,
             dispatch_id: dispatch_id(row)?,
             integration: row.get("integration")?,
             reason: reason(row)?,
             detail: row.get("detail")?,
         },
-        "flow_failed" => StoredEventKind::FlowFailed {
+        EventKind::FlowFailed => StoredEventKind::FlowFailed {
             flow_id: row.get("flow_id")?,
             trigger: trigger(row)?,
             detail: row.get("detail")?,
         },
-        other => return Err(conversion_failure(row, "kind", UnknownValue(other.to_string()))),
     };
 
     Ok(StoredEvent { id: row.get("id")?, at, kind })
@@ -136,7 +168,7 @@ fn conversion_failure(row: &Row, column: &str, err: impl Error + Send + Sync + '
 
 #[derive(Error, Debug)]
 #[error("unknown value '{0}'")]
-struct UnknownValue(String);
+pub struct UnknownValue(String);
 
 #[derive(Debug, PartialEq)]
 pub struct StoredEvent {
@@ -180,6 +212,43 @@ pub enum StoredTrigger {
 pub struct ChangedProperty {
     pub device_id: String,
     pub property_id: String,
+}
+
+#[derive(Debug, Default)]
+pub struct EventFilter {
+    pub device_id: Option<String>,
+    pub flow_id: Option<String>,
+    pub kind: Option<EventKind>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum EventKind {
+    PropertyChanged,
+    CommandFailed,
+    FlowFailed,
+}
+
+impl EventKind {
+    fn as_str(&self) -> &'static str {
+        match self {
+            EventKind::PropertyChanged => "property_changed",
+            EventKind::CommandFailed => "command_failed",
+            EventKind::FlowFailed => "flow_failed",
+        }
+    }
+}
+
+impl FromStr for EventKind {
+    type Err = UnknownValue;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "property_changed" => Ok(EventKind::PropertyChanged),
+            "command_failed" => Ok(EventKind::CommandFailed),
+            "flow_failed" => Ok(EventKind::FlowFailed),
+            _ => Err(UnknownValue(s.to_string())),
+        }
+    }
 }
 
 #[derive(Error, Debug)]
@@ -226,6 +295,26 @@ mod tests {
         .await;
     }
 
+    // Writes an event of every kind, with flow failure 4 triggered by a change of the lamp
+    async fn insert_events_of_every_kind(repository: &EventLogRepository) {
+        execute(
+            repository,
+            "INSERT INTO events (id, at, kind, device_id, property_id, new_value, initiated_by)
+             VALUES (1, '2026-12-07T21:00:01+00:00', 'property_changed', 'lamp', 'on', 'true', 'device');
+             INSERT INTO events (id, at, kind, device_id, initiated_by, dispatch_id, integration, reason, detail)
+             VALUES (2, '2026-12-07T21:00:02+00:00', 'command_failed', 'lamp', 'hearth',
+                     '01939e6a-0000-7000-8000-000000000000', 'hue', 'timeout', 'no answer');
+             INSERT INTO events (id, at, kind, device_id, property_id, new_value, initiated_by)
+             VALUES (3, '2026-12-07T21:00:03+00:00', 'property_changed', 'sensor', 'motion', 'true', 'device');
+             INSERT INTO events (id, at, kind, device_id, property_id, initiated_by, flow_id, triggered_by, detail)
+             VALUES (4, '2026-12-07T21:00:04+00:00', 'flow_failed', 'lamp', 'on', 'hearth', 'night', 'store_change',
+                     'broken');
+             INSERT INTO events (id, at, kind, initiated_by, flow_id, triggered_by, detail)
+             VALUES (5, '2026-12-07T21:00:05+00:00', 'flow_failed', 'hearth', 'morning', 'schedule', 'broken');",
+        )
+        .await;
+    }
+
     fn ids(events: &[StoredEvent]) -> Vec<i64> {
         events.iter().map(|event| event.id).collect()
     }
@@ -234,7 +323,7 @@ mod tests {
     async fn list_before_returns_empty_for_a_fresh_database() {
         let repository = open_in_memory();
 
-        let events = repository.list_before(None, 10).await.expect("list succeeded");
+        let events = repository.list_before(None, 10, &EventFilter::default()).await.expect("list succeeded");
 
         assert!(events.is_empty());
     }
@@ -244,7 +333,7 @@ mod tests {
         let repository = open_in_memory();
         insert_five_events(&repository).await;
 
-        let events = repository.list_before(None, 2).await.expect("list succeeded");
+        let events = repository.list_before(None, 2, &EventFilter::default()).await.expect("list succeeded");
 
         assert_eq!(ids(&events), vec![5, 4]);
     }
@@ -254,7 +343,7 @@ mod tests {
         let repository = open_in_memory();
         insert_five_events(&repository).await;
 
-        let events = repository.list_before(Some(4), 2).await.expect("list succeeded");
+        let events = repository.list_before(Some(4), 2, &EventFilter::default()).await.expect("list succeeded");
 
         assert_eq!(ids(&events), vec![3, 2]);
     }
@@ -264,7 +353,7 @@ mod tests {
         let repository = open_in_memory();
         insert_five_events(&repository).await;
 
-        let events = repository.list_before(Some(1), 2).await.expect("list succeeded");
+        let events = repository.list_before(Some(1), 2, &EventFilter::default()).await.expect("list succeeded");
 
         assert!(events.is_empty());
     }
@@ -274,7 +363,7 @@ mod tests {
         let repository = open_in_memory();
         insert_five_events(&repository).await;
 
-        let events = repository.list_after(2, 2).await.expect("list succeeded");
+        let events = repository.list_after(2, 2, &EventFilter::default()).await.expect("list succeeded");
 
         assert_eq!(ids(&events), vec![3, 4]);
     }
@@ -285,7 +374,7 @@ mod tests {
         insert_five_events(&repository).await;
         execute(&repository, "DELETE FROM events WHERE id <= 3;").await;
 
-        let events = repository.list_after(1, 10).await.expect("list succeeded");
+        let events = repository.list_after(1, 10, &EventFilter::default()).await.expect("list succeeded");
 
         assert_eq!(ids(&events), vec![4, 5]);
     }
@@ -295,9 +384,63 @@ mod tests {
         let repository = open_in_memory();
         insert_five_events(&repository).await;
 
-        let events = repository.list_after(5, 10).await.expect("list succeeded");
+        let events = repository.list_after(5, 10, &EventFilter::default()).await.expect("list succeeded");
 
         assert!(events.is_empty());
+    }
+
+    #[rstest]
+    #[case::device(EventFilter { device_id: Some("lamp".to_string()), ..EventFilter::default() }, vec![4, 2, 1])]
+    #[case::unknown_device(EventFilter { device_id: Some("door".to_string()), ..EventFilter::default() }, vec![])]
+    #[case::flow(EventFilter { flow_id: Some("night".to_string()), ..EventFilter::default() }, vec![4])]
+    #[case::property_changed(EventFilter { kind: Some(EventKind::PropertyChanged), ..EventFilter::default() }, vec![3, 1])]
+    #[case::command_failed(EventFilter { kind: Some(EventKind::CommandFailed), ..EventFilter::default() }, vec![2])]
+    #[case::flow_failed(EventFilter { kind: Some(EventKind::FlowFailed), ..EventFilter::default() }, vec![5, 4])]
+    #[case::device_and_kind(
+        EventFilter { device_id: Some("lamp".to_string()), kind: Some(EventKind::PropertyChanged), ..EventFilter::default() },
+        vec![1]
+    )]
+    #[tokio::test]
+    async fn list_before_returns_the_events_matching_the_filter(
+        #[case] filter: EventFilter,
+        #[case] expected: Vec<i64>,
+    ) {
+        let repository = open_in_memory();
+        insert_events_of_every_kind(&repository).await;
+
+        let events = repository.list_before(None, 10, &filter).await.expect("list succeeded");
+
+        assert_eq!(ids(&events), expected);
+    }
+
+    #[tokio::test]
+    async fn list_before_returns_the_events_before_the_id_matching_the_filter() {
+        let repository = open_in_memory();
+        insert_events_of_every_kind(&repository).await;
+        let filter = EventFilter { device_id: Some("lamp".to_string()), ..EventFilter::default() };
+
+        let events = repository.list_before(Some(4), 1, &filter).await.expect("list succeeded");
+
+        assert_eq!(ids(&events), vec![2]);
+    }
+
+    #[tokio::test]
+    async fn list_after_returns_the_events_after_the_id_matching_the_filter() {
+        let repository = open_in_memory();
+        insert_events_of_every_kind(&repository).await;
+        let filter = EventFilter { kind: Some(EventKind::FlowFailed), ..EventFilter::default() };
+
+        let events = repository.list_after(1, 10, &filter).await.expect("list succeeded");
+
+        assert_eq!(ids(&events), vec![4, 5]);
+    }
+
+    #[rstest]
+    #[case::property_changed(EventKind::PropertyChanged)]
+    #[case::command_failed(EventKind::CommandFailed)]
+    #[case::flow_failed(EventKind::FlowFailed)]
+    fn event_kind_parses_its_own_text(#[case] kind: EventKind) {
+        assert_eq!(kind.as_str().parse::<EventKind>().expect("parse succeeded"), kind);
     }
 
     #[rstest]
@@ -336,7 +479,7 @@ mod tests {
         let repository = open_in_memory();
         execute(&repository, sql).await;
 
-        let result = repository.list_before(None, 10).await;
+        let result = repository.list_before(None, 10, &EventFilter::default()).await;
 
         assert!(
             matches!(result, Err(EventLogRepositoryError::Sqlite(rusqlite::Error::FromSqlConversionFailure(index, ..))) if index == column),
@@ -354,7 +497,7 @@ mod tests {
         )
         .await;
 
-        let result = repository.list_before(None, 10).await;
+        let result = repository.list_before(None, 10, &EventFilter::default()).await;
 
         assert!(
             matches!(result, Err(EventLogRepositoryError::Sqlite(rusqlite::Error::InvalidColumnType(3, ..)))),

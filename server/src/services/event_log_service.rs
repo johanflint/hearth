@@ -1,4 +1,4 @@
-use crate::repositories::{EventLogRepository, EventLogRepositoryError, StoredEvent};
+use crate::repositories::{EventFilter, EventLogRepository, EventLogRepositoryError, StoredEvent};
 use std::sync::Arc;
 use thiserror::Error;
 
@@ -12,9 +12,15 @@ impl EventLogService {
         EventLogService { event_log_repository }
     }
 
-    /// Returns at most `limit` events before the given id, or the latest when there is none, newest first
-    pub async fn list(&self, before: Option<i64>, limit: u32) -> Result<Vec<StoredEvent>, ListEventsError> {
-        Ok(self.event_log_repository.list_before(before, limit).await?)
+    /// Returns at most `limit` events matching the filter before the given id, or the latest when there is none,
+    /// newest first
+    pub async fn list(
+        &self,
+        before: Option<i64>,
+        limit: u32,
+        filter: &EventFilter,
+    ) -> Result<Vec<StoredEvent>, ListEventsError> {
+        Ok(self.event_log_repository.list_before(before, limit, filter).await?)
     }
 }
 

@@ -179,16 +179,20 @@ pub const MIGRATIONS: &[&str] = &[
         node_id TEXT,                    -- the node a woken flow continued at
         detail TEXT                      -- untranslated detail of why a command or flow failed, for debugging purposes
     );
-    CREATE INDEX events_device_at ON events(device_id, at);
     CREATE INDEX events_at ON events(at);
     CREATE INDEX events_dispatch_id ON events(dispatch_id);
+    CREATE INDEX events_device_id ON events(device_id);
+    CREATE INDEX events_flow_id ON events(flow_id);
+    CREATE INDEX events_kind ON events(kind);
     CREATE INDEX dispatches_at ON dispatches(at);",
 ];
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::repositories::{ChangedProperty, EventLogRepository, StoredEvent, StoredEventKind, StoredTrigger};
+    use crate::repositories::{
+        ChangedProperty, EventFilter, EventLogRepository, StoredEvent, StoredEventKind, StoredTrigger,
+    };
     use crate::store::PropertyChange;
     use pretty_assertions::assert_eq;
     use rstest::rstest;
@@ -549,7 +553,7 @@ mod tests {
         let database = Database::open(Path::new(":memory:"), MIGRATIONS).unwrap();
         database.call(move |conn| write(conn, message)).await.unwrap();
 
-        let events = EventLogRepository::new(database).list_after(0, 10).await.unwrap();
+        let events = EventLogRepository::new(database).list_after(0, 10, &EventFilter::default()).await.unwrap();
 
         assert_eq!(events, vec![StoredEvent { id: 1, at: at("2026-01-02T03:04:05Z"), kind: expected }]);
     }
