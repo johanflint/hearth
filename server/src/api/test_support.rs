@@ -3,6 +3,7 @@ use crate::attention::AttentionList;
 use crate::core_tasks::CoreTasks;
 use crate::database::{Database, DatabaseError};
 use crate::domain::{Event, Permission, Token};
+use crate::event_log::{self, EventLogSender};
 use crate::flow_engine::SchedulerCommand;
 use crate::flow_registry::FlowRegistry;
 use crate::preset_registry::PresetRegistry;
@@ -15,7 +16,7 @@ use crate::services::{
 };
 use crate::store::StoreSnapshot;
 use axum::response::Response;
-use chrono::Utc;
+use chrono::{TimeDelta, Utc};
 use http_body_util::BodyExt;
 use metrics_exporter_prometheus::PrometheusBuilder;
 use rusqlite::params;
@@ -83,6 +84,17 @@ pub(super) fn create_state_with_event_log() -> (ApiState, Database) {
     let database = event_log_database();
     state.event_log_service = Arc::new(event_log_service(database.clone()));
     (state, database)
+}
+
+/// The API state with a running event log, plus the sender to write events with
+pub(super) async fn create_state_with_event_log_writer() -> (ApiState, EventLogSender) {
+    let mut state = create_state_with_snapshot(StoreSnapshot::default());
+    let database = event_log_database();
+    let (event_log, latest_event_id_rx) =
+        event_log::spawn(database.clone(), TimeDelta::days(1)).await.expect("event log started");
+    state.event_log_service =
+        Arc::new(EventLogService::new(Arc::new(EventLogRepository::new(database)), latest_event_id_rx));
+    (state, event_log)
 }
 
 /// The API state with the given snapshot and store event sender, to inspect the events a handler sends.
@@ -181,8 +193,10 @@ fn event_log_database() -> Database {
     Database::open(Path::new(":memory:"), crate::event_log::MIGRATIONS).expect("failed to open in-memory event log")
 }
 
+// Without a writer, so its streams end at once
 fn event_log_service(database: Database) -> EventLogService {
-    EventLogService::new(Arc::new(EventLogRepository::new(database)))
+    let (_, latest_event_id_rx) = watch::channel(0);
+    EventLogService::new(Arc::new(EventLogRepository::new(database)), latest_event_id_rx)
 }
 
 /// Seeds a user with the given permissions and one token, and returns the `Authorization` header value for it

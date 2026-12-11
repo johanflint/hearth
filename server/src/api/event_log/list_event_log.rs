@@ -1,5 +1,6 @@
 use crate::api::ApiState;
 use crate::api::error::ErrorResponse;
+use crate::api::event_log::event_kind_filter::EventKindFilter;
 use crate::api::event_log::event_response::EventResponse;
 use crate::repositories::{EventFilter, EventKind};
 use crate::services::ListEventsError;
@@ -47,24 +48,6 @@ pub struct ListEventLogQuery {
     flow_id: Option<String>,
     #[serde(rename = "type")]
     kind: Option<EventKindFilter>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-enum EventKindFilter {
-    PropertyChanged,
-    CommandFailed,
-    FlowFailed,
-}
-
-impl From<EventKindFilter> for EventKind {
-    fn from(filter: EventKindFilter) -> Self {
-        match filter {
-            EventKindFilter::PropertyChanged => EventKind::PropertyChanged,
-            EventKindFilter::CommandFailed => EventKind::CommandFailed,
-            EventKindFilter::FlowFailed => EventKind::FlowFailed,
-        }
-    }
 }
 
 fn invalid_query(err: QueryRejection) -> Response {

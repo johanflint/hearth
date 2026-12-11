@@ -92,6 +92,7 @@ mod tests {
     #[case::presets("/api/presets", Permission::ReadPresets)]
     #[case::attention("/api/attention", Permission::ReadAttention)]
     #[case::event_log("/api/eventlog", Permission::ReadEventLog)]
+    #[case::event_log_stream("/api/eventlog/events", Permission::ReadEventLog)]
     #[tokio::test]
     async fn protected_routes_need_their_read_permission(#[case] uri: &str, #[case] permission: Permission) {
         assert_eq!(get(uri, Some(&[permission])).await, StatusCode::OK);
