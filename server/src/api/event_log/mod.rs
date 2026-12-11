@@ -1,6 +1,7 @@
 mod event_kind_filter;
 mod event_response;
 mod list_event_log;
+mod non_empty;
 mod stream_event_log;
 
 use crate::api::ApiState;

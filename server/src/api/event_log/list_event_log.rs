@@ -2,6 +2,7 @@ use crate::api::ApiState;
 use crate::api::error::ErrorResponse;
 use crate::api::event_log::event_kind_filter::EventKindFilter;
 use crate::api::event_log::event_response::EventResponse;
+use crate::api::event_log::non_empty::non_empty;
 use crate::repositories::{EventFilter, EventKind};
 use crate::services::ListEventsError;
 use axum::Json;
@@ -43,8 +44,10 @@ pub struct ListEventLogQuery {
     before: Option<i64>,
     limit: Option<u32>,
     /// Also matches the flow failures that a change of the device triggered
+    #[serde(default, deserialize_with = "non_empty")]
     device_id: Option<String>,
     /// Only matches the failures of the flow, not the changes it dispatched
+    #[serde(default, deserialize_with = "non_empty")]
     flow_id: Option<String>,
     #[serde(rename = "type")]
     kind: Option<EventKindFilter>,
@@ -364,6 +367,8 @@ mod tests {
     #[case::non_numeric_before("?before=abc")]
     #[case::unknown_type("?type=unknown")]
     #[case::stored_type("?type=property_changed")]
+    #[case::empty_device("?deviceId=")]
+    #[case::empty_flow("?flowId=")]
     #[tokio::test]
     async fn list_event_log_rejects_an_invalid_query(#[case] query: &str) {
         let (state, _) = create_state_with_event_log();
