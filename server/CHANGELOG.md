@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.7.0 (2026-12-11)
+
+### Features
+
+- Add the event log API ([#117](https://github.com/johanflint/hearth/pull/117))
+- Add the event log ([#116](https://github.com/johanflint/hearth/pull/116))
+- Sort devices, groups, and zones naturally by name ([#112](https://github.com/johanflint/hearth/pull/112))
+
+### Build System
+
+- Move the server into server/ and release it as a monorepo component ([#105](https://github.com/johanflint/hearth/pull/105))
+
 ## v0.6.0 (2026-11-24)
 
 ### Features
