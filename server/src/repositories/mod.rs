@@ -1,3 +1,4 @@
+mod event_log_repository;
 mod flow_repository;
 mod group_repository;
 mod preset_repository;
@@ -5,6 +6,10 @@ mod token_repository;
 mod user_repository;
 mod zone_repository;
 
+pub use event_log_repository::{
+    ChangedProperty, EventFilter, EventKind, EventLogRepository, EventLogRepositoryError, StoredEvent, StoredEventKind,
+    StoredTrigger,
+};
 pub use flow_repository::{
     FlowDeleteError, FlowInsertError, FlowRepository, FlowRepositoryError, FlowUpdateError, StoredFlow,
 };

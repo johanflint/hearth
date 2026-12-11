@@ -3,16 +3,20 @@ use crate::attention::AttentionList;
 use crate::core_tasks::CoreTasks;
 use crate::database::{Database, DatabaseError};
 use crate::domain::{Event, Permission, Token};
+use crate::event_log::{self, EventLogSender};
 use crate::flow_engine::SchedulerCommand;
 use crate::flow_registry::FlowRegistry;
 use crate::preset_registry::PresetRegistry;
 use crate::repositories::{
-    FlowRepository, GroupRepository, PresetRepository, TokenRepository, UserRepository, ZoneRepository,
+    EventLogRepository, FlowRepository, GroupRepository, PresetRepository, TokenRepository, UserRepository,
+    ZoneRepository,
 };
-use crate::services::{AttentionService, DeviceService, FlowService, GroupService, PresetService, ZoneService};
+use crate::services::{
+    AttentionService, DeviceService, EventLogService, FlowService, GroupService, PresetService, ZoneService,
+};
 use crate::store::StoreSnapshot;
 use axum::response::Response;
-use chrono::Utc;
+use chrono::{TimeDelta, Utc};
 use http_body_util::BodyExt;
 use metrics_exporter_prometheus::PrometheusBuilder;
 use rusqlite::params;
@@ -72,6 +76,25 @@ pub(super) fn create_state_with_attention(snapshot: StoreSnapshot, attention: At
     let (_, attention_rx) = watch::channel(attention);
     state.attention_service = Arc::new(AttentionService::new(attention_rx));
     state
+}
+
+/// The API state, plus the event log's own database to seed events
+pub(super) fn create_state_with_event_log() -> (ApiState, Database) {
+    let mut state = create_state_with_snapshot(StoreSnapshot::default());
+    let database = event_log_database();
+    state.event_log_service = Arc::new(event_log_service(database.clone()));
+    (state, database)
+}
+
+/// The API state with a running event log, plus the sender to write events with
+pub(super) async fn create_state_with_event_log_writer() -> (ApiState, EventLogSender) {
+    let mut state = create_state_with_snapshot(StoreSnapshot::default());
+    let database = event_log_database();
+    let (event_log, latest_event_id_rx) =
+        event_log::spawn(database.clone(), TimeDelta::days(1)).await.expect("event log started");
+    state.event_log_service =
+        Arc::new(EventLogService::new(Arc::new(EventLogRepository::new(database)), latest_event_id_rx));
+    (state, event_log)
 }
 
 /// The API state with the given snapshot and store event sender, to inspect the events a handler sends.
@@ -148,6 +171,7 @@ fn build_state(
     };
     let (_, attention_rx) = watch::channel(AttentionList::default());
     let attention_service = Arc::new(AttentionService::new(attention_rx));
+    let event_log_service = Arc::new(event_log_service(event_log_database()));
     let state = ApiState::new(
         handle,
         database.clone(),
@@ -160,8 +184,19 @@ fn build_state(
         zone_service,
         preset_service,
         attention_service,
+        event_log_service,
     );
     (Fixture { state, flow_repository, flow_registry, scheduler_rx }, database)
+}
+
+fn event_log_database() -> Database {
+    Database::open(Path::new(":memory:"), crate::event_log::MIGRATIONS).expect("failed to open in-memory event log")
+}
+
+// Without a writer, so its streams end at once
+fn event_log_service(database: Database) -> EventLogService {
+    let (_, latest_event_id_rx) = watch::channel(0);
+    EventLogService::new(Arc::new(EventLogRepository::new(database)), latest_event_id_rx)
 }
 
 /// Seeds a user with the given permissions and one token, and returns the `Authorization` header value for it

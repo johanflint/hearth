@@ -6,7 +6,7 @@ use rusqlite::{Connection, params};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 use thiserror::Error;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::task;
 use tracing::{info, warn};
 
@@ -50,11 +50,18 @@ pub enum EventLogMessage {
 
 pub type EventLogSender = mpsc::Sender<EventLogMessage>;
 
-/// Starts writing the messages it receives to the event log and returns the sender to send them with
-pub fn spawn(database: Database, retention: TimeDelta) -> EventLogSender {
+/// Starts writing the messages it receives to the event log. Returns the sender to send them with, and the id of the
+/// latest event, which changes after every written event
+pub async fn spawn(
+    database: Database,
+    retention: TimeDelta,
+) -> Result<(EventLogSender, watch::Receiver<i64>), DatabaseError> {
+    let latest_id = database.call(latest_event_id).await?;
+    let (latest_event_id_tx, latest_event_id_rx) = watch::channel(latest_id);
+
     let (tx, rx) = mpsc::channel(BUFFER_SIZE);
-    task::spawn(receive(database, rx, retention));
-    tx
+    task::spawn(receive(database, rx, latest_event_id_tx, retention));
+    Ok((tx, latest_event_id_rx))
 }
 
 /// Never blocks the caller: the event log is best effort, so a message is dropped when the channel is full
@@ -64,7 +71,12 @@ pub fn send(tx: &EventLogSender, message: EventLogMessage) {
     }
 }
 
-async fn receive(database: Database, mut rx: mpsc::Receiver<EventLogMessage>, retention: TimeDelta) {
+async fn receive(
+    database: Database,
+    mut rx: mpsc::Receiver<EventLogMessage>,
+    latest_event_id_tx: watch::Sender<i64>,
+    retention: TimeDelta,
+) {
     let mut last_pruned: Option<Instant> = None;
     while let Some(message) = rx.recv().await {
         if last_pruned.is_none_or(|at| at.elapsed() > PRUNE_INTERVAL) {
@@ -77,13 +89,17 @@ async fn receive(database: Database, mut rx: mpsc::Receiver<EventLogMessage>, re
             last_pruned = Some(Instant::now());
         }
 
-        if let Err(e) = database.call(move |conn| write(conn, message)).await {
-            warn!("⚠️ Unable to write to the event log: {e}");
+        match database.call(move |conn| write(conn, message)).await {
+            Ok(Some(id)) => {
+                latest_event_id_tx.send_replace(id);
+            }
+            Ok(None) => {}
+            Err(e) => warn!("⚠️ Unable to write to the event log: {e}"),
         }
     }
 }
 
-fn write(conn: &mut Connection, message: EventLogMessage) -> Result<(), EventLogError> {
+fn write(conn: &mut Connection, message: EventLogMessage) -> Result<Option<i64>, EventLogError> {
     match message {
         EventLogMessage::Dispatched { id, at, origins } => {
             conn.execute(
@@ -91,6 +107,7 @@ fn write(conn: &mut Connection, message: EventLogMessage) -> Result<(), EventLog
                 params![id.to_string(), at.to_rfc3339(), serde_json::to_string(&origins)?],
             )
             .map_err(DatabaseError::from)?;
+            Ok(None)
         }
         EventLogMessage::PropertyChanged { at, device_id, property_id, old_value, new_value, initiated_by } => {
             let (initiated_by, dispatch_id) = match initiated_by {
@@ -104,6 +121,7 @@ fn write(conn: &mut Connection, message: EventLogMessage) -> Result<(), EventLog
                 params![at.to_rfc3339(), device_id, property_id, old_value, new_value, initiated_by, dispatch_id],
             )
             .map_err(DatabaseError::from)?;
+            Ok(Some(conn.last_insert_rowid()))
         }
         EventLogMessage::CommandFailed { at, dispatch_id, integration, device_id, reason, detail } => {
             let reason = match reason {
@@ -118,6 +136,7 @@ fn write(conn: &mut Connection, message: EventLogMessage) -> Result<(), EventLog
                 params![at.to_rfc3339(), device_id, dispatch_id.to_string(), integration, reason, detail],
             )
             .map_err(DatabaseError::from)?;
+            Ok(Some(conn.last_insert_rowid()))
         }
         EventLogMessage::FlowFailed { at, flow_id, trigger, detail } => {
             let (triggered_by, change, node_id) = match trigger {
@@ -132,9 +151,13 @@ fn write(conn: &mut Connection, message: EventLogMessage) -> Result<(), EventLog
                 params![at.to_rfc3339(), device_id, property_id, flow_id, triggered_by, node_id, detail],
             )
             .map_err(DatabaseError::from)?;
+            Ok(Some(conn.last_insert_rowid()))
         }
     }
-    Ok(())
+}
+
+fn latest_event_id(conn: &mut Connection) -> Result<i64, DatabaseError> {
+    Ok(conn.query_row("SELECT COALESCE(MAX(id), 0) FROM events", [], |row| row.get(0))?)
 }
 
 /// Deletes the events and dispatches before the given moment and returns how many rows it deleted
@@ -164,7 +187,7 @@ pub const MIGRATIONS: &[&str] = &[
         origins TEXT NOT NULL            -- JSON: device → property → flow ids
     );
     CREATE TABLE events (
-        id INTEGER PRIMARY KEY,
+        id INTEGER PRIMARY KEY AUTOINCREMENT,  -- never reused, so ids stay valid as cursors after pruning
         at TEXT NOT NULL,
         kind TEXT NOT NULL,              -- property_changed, command_failed, flow_failed
         device_id TEXT,
@@ -179,15 +202,20 @@ pub const MIGRATIONS: &[&str] = &[
         node_id TEXT,                    -- the node a woken flow continued at
         detail TEXT                      -- untranslated detail of why a command or flow failed, for debugging purposes
     );
-    CREATE INDEX events_device_at ON events(device_id, at);
     CREATE INDEX events_at ON events(at);
     CREATE INDEX events_dispatch_id ON events(dispatch_id);
+    CREATE INDEX events_device_id ON events(device_id);
+    CREATE INDEX events_flow_id ON events(flow_id);
+    CREATE INDEX events_kind ON events(kind);
     CREATE INDEX dispatches_at ON dispatches(at);",
 ];
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::repositories::{
+        ChangedProperty, EventFilter, EventLogRepository, StoredEvent, StoredEventKind, StoredTrigger,
+    };
     use crate::store::PropertyChange;
     use pretty_assertions::assert_eq;
     use rstest::rstest;
@@ -446,6 +474,113 @@ mod tests {
         );
     }
 
+    fn dispatch_id() -> DispatchId {
+        "01939e6a-0000-7000-8000-000000000000".parse().unwrap()
+    }
+
+    fn command_failed(reason: FailureReason) -> EventLogMessage {
+        EventLogMessage::CommandFailed {
+            at: at("2026-01-02T03:04:05Z"),
+            dispatch_id: dispatch_id(),
+            integration: "hue",
+            device_id: "device_id".to_string(),
+            reason,
+            detail: "detail".to_string(),
+        }
+    }
+
+    fn flow_failed(trigger: FlowTrigger) -> EventLogMessage {
+        EventLogMessage::FlowFailed {
+            at: at("2026-01-02T03:04:05Z"),
+            flow_id: "flow_id".to_string(),
+            trigger,
+            detail: "detail".to_string(),
+        }
+    }
+
+    fn stored_property_change(initiated_by: InitiatedBy) -> StoredEventKind {
+        StoredEventKind::PropertyChanged {
+            device_id: "device_id".to_string(),
+            property_id: "on".to_string(),
+            old_value: Some("false".to_string()),
+            new_value: "true".to_string(),
+            initiated_by,
+        }
+    }
+
+    fn stored_command_failure(reason: FailureReason) -> StoredEventKind {
+        StoredEventKind::CommandFailed {
+            device_id: "device_id".to_string(),
+            dispatch_id: dispatch_id(),
+            integration: "hue".to_string(),
+            reason,
+            detail: "detail".to_string(),
+        }
+    }
+
+    fn stored_flow_failure(trigger: StoredTrigger) -> StoredEventKind {
+        StoredEventKind::FlowFailed { flow_id: "flow_id".to_string(), trigger, detail: "detail".to_string() }
+    }
+
+    #[rstest]
+    #[case::property_changed_by_hearth(
+        property_changed(InitiatedBy::Hearth(dispatch_id())),
+        stored_property_change(InitiatedBy::Hearth(dispatch_id()))
+    )]
+    #[case::property_changed_externally(
+        property_changed(InitiatedBy::External),
+        stored_property_change(InitiatedBy::External)
+    )]
+    #[case::property_changed_by_the_device(
+        property_changed(InitiatedBy::Device),
+        stored_property_change(InitiatedBy::Device)
+    )]
+    #[case::command_timed_out(command_failed(FailureReason::Timeout), stored_command_failure(FailureReason::Timeout))]
+    #[case::command_unreachable(
+        command_failed(FailureReason::Unreachable),
+        stored_command_failure(FailureReason::Unreachable)
+    )]
+    #[case::command_rate_limited(
+        command_failed(FailureReason::RateLimited),
+        stored_command_failure(FailureReason::RateLimited)
+    )]
+    #[case::command_rejected(command_failed(FailureReason::Rejected), stored_command_failure(FailureReason::Rejected))]
+    #[case::flow_failed_on_its_schedule(
+        flow_failed(FlowTrigger::Schedule),
+        stored_flow_failure(StoredTrigger::Schedule)
+    )]
+    #[case::flow_failed_on_a_property_change(
+        flow_failed(FlowTrigger::StoreChange(Some(PropertyChange {
+            device_id: "device_id".to_string(),
+            property_id: "on".to_string(),
+            initiated_by: InitiatedBy::Device,
+        }))),
+        stored_flow_failure(StoredTrigger::StoreChange(Some(ChangedProperty {
+            device_id: "device_id".to_string(),
+            property_id: "on".to_string(),
+        })))
+    )]
+    #[case::flow_failed_on_a_store_change_without_a_property(
+        flow_failed(FlowTrigger::StoreChange(None)),
+        stored_flow_failure(StoredTrigger::StoreChange(None))
+    )]
+    #[case::flow_failed_after_waking(
+        flow_failed(FlowTrigger::Wake { node_id: "sleep".to_string() }),
+        stored_flow_failure(StoredTrigger::Wake { node_id: "sleep".to_string() })
+    )]
+    #[tokio::test]
+    async fn write_stores_what_the_repository_reads_back(
+        #[case] message: EventLogMessage,
+        #[case] expected: StoredEventKind,
+    ) {
+        let database = Database::open(Path::new(":memory:"), MIGRATIONS).unwrap();
+        database.call(move |conn| write(conn, message)).await.unwrap();
+
+        let events = EventLogRepository::new(database).list_after(0, 10, &EventFilter::default()).await.unwrap();
+
+        assert_eq!(events, vec![StoredEvent { id: 1, at: at("2026-01-02T03:04:05Z"), kind: expected }]);
+    }
+
     fn at(rfc3339: &str) -> DateTime<Utc> {
         DateTime::parse_from_rfc3339(rfc3339).unwrap().to_utc()
     }
@@ -488,6 +623,25 @@ mod tests {
         assert_eq!((deleted, dispatches, events), (2, kept.clone(), kept));
     }
 
+    #[tokio::test]
+    async fn write_does_not_reuse_the_ids_of_pruned_events() {
+        let database = Database::open(Path::new(":memory:"), MIGRATIONS).unwrap();
+
+        let id = database
+            .call(|conn| {
+                write(conn, property_changed(InitiatedBy::Device))?;
+                write(conn, property_changed(InitiatedBy::Device))?;
+                prune(conn, at("2026-01-03T00:00:00Z"))?;
+                write(conn, property_changed(InitiatedBy::Device))?;
+                conn.query_row("SELECT id FROM events", [], |row| row.get::<_, i64>(0))
+                    .map_err(|e| EventLogError::Database(e.into()))
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(id, 3);
+    }
+
     fn dispatched(id: DispatchId, at: DateTime<Utc>) -> EventLogMessage {
         EventLogMessage::Dispatched { id, at, origins: Origins::new() }
     }
@@ -507,7 +661,7 @@ mod tests {
         send(&tx, dispatched(recent, Utc::now()));
         drop(tx);
 
-        receive(database.clone(), rx, TimeDelta::days(1)).await;
+        receive(database.clone(), rx, watch::channel(0).0, TimeDelta::days(1)).await;
 
         let ids = database.call(select_dispatch_ids).await.unwrap();
         assert_eq!(ids, vec![recent.to_string()]);
@@ -523,9 +677,45 @@ mod tests {
         send(&tx, dispatched(second, Utc::now()));
         drop(tx);
 
-        receive(database.clone(), rx, TimeDelta::days(1)).await;
+        receive(database.clone(), rx, watch::channel(0).0, TimeDelta::days(1)).await;
 
         let ids = database.call(select_dispatch_ids).await.unwrap();
         assert_eq!(ids, vec![first.to_string(), second.to_string()]);
+    }
+
+    #[tokio::test]
+    async fn receive_publishes_the_id_of_the_latest_event() {
+        let database = Database::open(Path::new(":memory:"), MIGRATIONS).unwrap();
+        let (latest_event_id_tx, latest_event_id_rx) = watch::channel(0);
+        let (tx, rx) = mpsc::channel(BUFFER_SIZE);
+        send(&tx, property_changed(InitiatedBy::Device));
+        send(&tx, property_changed(InitiatedBy::Device));
+        send(&tx, dispatched(DispatchId::new(), Utc::now())); // A dispatch is not an event, so the id stays 2
+        drop(tx);
+
+        receive(database, rx, latest_event_id_tx, TimeDelta::days(1)).await;
+
+        assert_eq!(*latest_event_id_rx.borrow(), 2);
+    }
+
+    #[rstest]
+    #[case::empty(0, 0)]
+    #[case::with_events(2, 2)]
+    #[tokio::test]
+    async fn spawn_starts_at_the_latest_event(#[case] events: usize, #[case] expected: i64) {
+        let database = Database::open(Path::new(":memory:"), MIGRATIONS).unwrap();
+        database
+            .call(move |conn| {
+                for _ in 0..events {
+                    write(conn, property_changed(InitiatedBy::Device))?;
+                }
+                Ok::<_, EventLogError>(())
+            })
+            .await
+            .unwrap();
+
+        let (_, latest_event_id_rx) = spawn(database, TimeDelta::days(1)).await.unwrap();
+
+        assert_eq!(*latest_event_id_rx.borrow(), expected);
     }
 }

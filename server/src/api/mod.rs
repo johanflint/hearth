@@ -2,6 +2,7 @@ mod attention;
 mod auth;
 mod devices;
 mod error;
+mod event_log;
 mod flows;
 mod groups;
 mod health;
@@ -30,6 +31,7 @@ pub fn router(state: ApiState) -> Router {
         .merge(with_access(zones::router(), Permission::ReadLayout, Permission::WriteLayout))
         .merge(with_access(presets::router(), Permission::ReadPresets, Permission::WritePresets))
         .merge(with_permission(attention::router(), Permission::ReadAttention))
+        .merge(with_permission(event_log::router(), Permission::ReadEventLog))
         .route_layer(from_fn_with_state(state.clone(), auth::authenticate));
 
     public.merge(protected).with_state(state)
@@ -89,6 +91,8 @@ mod tests {
     #[case::zones("/api/zones", Permission::ReadLayout)]
     #[case::presets("/api/presets", Permission::ReadPresets)]
     #[case::attention("/api/attention", Permission::ReadAttention)]
+    #[case::event_log("/api/eventlog", Permission::ReadEventLog)]
+    #[case::event_log_stream("/api/eventlog/events", Permission::ReadEventLog)]
     #[tokio::test]
     async fn protected_routes_need_their_read_permission(#[case] uri: &str, #[case] permission: Permission) {
         assert_eq!(get(uri, Some(&[permission])).await, StatusCode::OK);

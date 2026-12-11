@@ -1,5 +1,6 @@
 mod attention_service;
 mod device_service;
+mod event_log_service;
 mod flow_service;
 mod group_service;
 mod natural_order;
@@ -8,6 +9,7 @@ mod zone_service;
 
 pub use attention_service::AttentionService;
 pub use device_service::{DeviceService, RetrieveDeviceError};
+pub use event_log_service::{EventLogService, ListEventsError};
 pub use flow_service::{
     CreateFlowError, CreatedFlow, DeleteFlowError, FlowService, ListFlowsError, RetrieveFlowError, UpdateFlowError,
     ValidateError,
