@@ -10,7 +10,9 @@ pub type IntegrationError = Box<dyn Error + Send + Sync>;
 
 #[async_trait]
 pub trait Integration: Debug + Send + Sync {
-    /// Name of the system integrating with
+    /// Stable identifier of the system integrating with, used by the API
+    fn id(&self) -> &'static str;
+    /// Display name of the system integrating with
     fn name(&self) -> &'static str;
     fn enabled(&self) -> bool;
     async fn discover(&self) -> Result<Discovery, IntegrationError>;

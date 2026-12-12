@@ -12,6 +12,8 @@ use std::sync::Arc;
 use tokio::sync::mpsc::Sender;
 use tokio::sync::watch::Receiver as WatchReceiver;
 
+pub(super) const ID: &str = "hue";
+
 #[derive(Debug)]
 pub struct HueIntegration {
     client: Client,
@@ -32,6 +34,10 @@ impl HueIntegration {
 
 #[async_trait]
 impl Integration for HueIntegration {
+    fn id(&self) -> &'static str {
+        ID
+    }
+
     fn name(&self) -> &'static str {
         "Hue"
     }
@@ -69,7 +75,6 @@ impl Integration for HueIntegration {
 mod tests {
     use super::*;
     use crate::app_config::AppConfigBuilder;
-    use crate::hue::controller::CONTROLLER_ID;
     use crate::hue::discoverer::DiscoverError;
     use rstest::rstest;
     use tokio::sync::{mpsc, watch};
@@ -96,13 +101,6 @@ mod tests {
         let integration = hue_integration("https://hue.url".to_string());
 
         assert_eq!(integration.status(), IntegrationStatus::Down);
-    }
-
-    #[test]
-    fn controller_is_the_hue_controller() {
-        let integration = hue_integration("https://hue.url".to_string());
-
-        assert_eq!(integration.controller().id(), CONTROLLER_ID);
     }
 
     #[tokio::test]

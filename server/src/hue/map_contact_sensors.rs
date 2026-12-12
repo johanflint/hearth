@@ -1,7 +1,7 @@
 use crate::domain::property::{BooleanProperty, DateTimeProperty, EnumProperty, Property, PropertyType};
 use crate::domain::{ContactState, Device, DeviceType};
-use crate::hue::controller::CONTROLLER_ID;
 use crate::hue::domain::{ContactGet, ContactState as HueContactState, DeviceGet, TamperGet, TamperState};
+use crate::hue::integration::ID;
 use std::collections::HashMap;
 use strum::IntoEnumIterator;
 use thiserror::Error;
@@ -82,7 +82,7 @@ pub fn map_contact_sensors(
                 last_seen: None,
                 external_id: None,
                 address: None,
-                controller_id: Some(CONTROLLER_ID),
+                controller_id: Some(ID),
             })
         })
         .collect()
@@ -195,7 +195,7 @@ mod tests {
                 last_seen: None,
                 external_id: None,
                 address: None,
-                controller_id: Some(CONTROLLER_ID),
+                controller_id: Some(ID),
             }]
         );
         assert!(device_map.is_empty());

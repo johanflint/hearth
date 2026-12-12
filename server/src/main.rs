@@ -144,7 +144,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mdns_browser = mdns_browser.as_ref();
     let integrations = enabled_only(integrations(config.clone(), store.notifier(), mdns_browser, mqtt_service)?);
     for integration in &integrations {
-        controller_registry::register(integration.controller());
+        controller_registry::register(integration.as_ref());
     }
     info!("✅  Initialized controllers");
 

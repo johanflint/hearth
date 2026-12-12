@@ -23,7 +23,7 @@ async fn health(State(state): State<ApiState>) -> impl IntoResponse {
         integrations: state
             .integrations
             .iter()
-            .map(|integration| (integration.name(), ComponentStatus { status: integration.status().into() }))
+            .map(|integration| (integration.id(), ComponentStatus { status: integration.status().into() }))
             .collect(),
     };
     let response = HealthStatusResponse::new(components);
@@ -132,7 +132,7 @@ mod tests {
 
     #[derive(Debug)]
     struct StubIntegration {
-        name: &'static str,
+        id: &'static str,
         status: IntegrationStatus,
     }
 
@@ -141,10 +141,6 @@ mod tests {
 
     #[async_trait]
     impl Controller for StubController {
-        fn id(&self) -> &'static str {
-            "stub"
-        }
-
         async fn execute(&self, _dispatch_id: DispatchId, _command: Command) -> Result<(), Vec<CommandFailure>> {
             Ok(())
         }
@@ -152,8 +148,12 @@ mod tests {
 
     #[async_trait]
     impl Integration for StubIntegration {
+        fn id(&self) -> &'static str {
+            self.id
+        }
+
         fn name(&self) -> &'static str {
-            self.name
+            unimplemented!()
         }
 
         fn enabled(&self) -> bool {
@@ -180,7 +180,7 @@ mod tests {
     fn with_integrations(mut state: ApiState, integrations: Vec<(&'static str, IntegrationStatus)>) -> ApiState {
         state.integrations = integrations
             .into_iter()
-            .map(|(name, status)| Arc::new(StubIntegration { name, status }) as Arc<dyn Integration>)
+            .map(|(id, status)| Arc::new(StubIntegration { id, status }) as Arc<dyn Integration>)
             .collect();
         state
     }
@@ -236,28 +236,28 @@ mod tests {
     async fn health_lists_each_integration_under_its_name() {
         let (Fixture { state, .. }, _database) = create_state_with_database(FlowRegistry::new(vec![]));
         let state =
-            with_integrations(state, vec![("Hue", IntegrationStatus::Up), ("Zigbee", IntegrationStatus::Degraded)]);
+            with_integrations(state, vec![("hue", IntegrationStatus::Up), ("zigbee", IntegrationStatus::Degraded)]);
 
         let response = call_health(state).await;
 
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(
             body_json(response).await["components"]["integrations"],
-            json!({"Hue": {"status": "UP"}, "Zigbee": {"status": "DEGRADED"}})
+            json!({"hue": {"status": "UP"}, "zigbee": {"status": "DEGRADED"}})
         );
     }
 
     #[tokio::test]
     async fn health_stays_200_and_up_when_an_integration_is_down() {
         let (Fixture { state, .. }, _database) = create_state_with_database(FlowRegistry::new(vec![]));
-        let state = with_integrations(state, vec![("Hue", IntegrationStatus::Down)]);
+        let state = with_integrations(state, vec![("hue", IntegrationStatus::Down)]);
 
         let response = call_health(state).await;
 
         assert_eq!(response.status(), StatusCode::OK);
         let body = body_json(response).await;
         assert_eq!(body["status"], "UP");
-        assert_eq!(body["components"]["integrations"]["Hue"]["status"], "DOWN");
+        assert_eq!(body["components"]["integrations"]["hue"]["status"], "DOWN");
     }
 
     #[tokio::test]
@@ -368,7 +368,7 @@ mod tests {
     #[test]
     fn the_response_ignores_integrations_that_are_down() {
         let mut components = components(up(), up());
-        components.integrations.insert("Hue", down());
+        components.integrations.insert("hue", down());
 
         let response = HealthStatusResponse::new(components);
 

@@ -1,8 +1,7 @@
 use crate::attention::FlowRunReporter;
 use crate::claim_registry::{AuthorizeError, Claim, ClaimOrigin};
-use crate::domain::{
-    ClaimMode, Command, CommandFailure, Controller, Device, DispatchId, GeoLocation, controller_registry,
-};
+use crate::domain::controller_registry::RegisteredController;
+use crate::domain::{ClaimMode, Command, CommandFailure, Device, DispatchId, GeoLocation, controller_registry};
 use crate::event_log::{EventLogMessage, EventLogSender, Origins};
 use crate::flow_engine::flow::Flow;
 use crate::flow_engine::property_command::ResolvedPropertyCommand;
@@ -245,7 +244,7 @@ struct DeviceDispatch {
     zone_id: Option<ZoneId>,
     group_id: Option<GroupId>,
     device: Arc<Device>,
-    controller: Arc<dyn Controller>,
+    controller: Arc<RegisteredController>,
     properties: HashMap<PropertyId, ResolvedPropertyCommand>,
     flow_ids: HashMap<PropertyId, Vec<FlowId>>,
 }
@@ -356,7 +355,7 @@ fn filter_flow_editable_properties(
 fn controller_commands(
     snapshot: &StoreSnapshot,
     mut dispatches: HashMap<DeviceId, DeviceDispatch>,
-) -> Vec<(Arc<dyn Controller>, Command, Origins)> {
+) -> Vec<(Arc<RegisteredController>, Command, Origins)> {
     let mut commands = Vec::new();
     let zone_ids: BTreeSet<ZoneId> = dispatches.values().filter_map(|d| d.zone_id.clone()).collect();
     for zone_id in zone_ids {
@@ -443,7 +442,7 @@ mod tests {
     use super::*;
     use crate::attention::FlowRun;
     use crate::domain::property::{BooleanProperty, PropertyType};
-    use crate::domain::{Color, FailureReason, Group, Owner, Zone};
+    use crate::domain::{Color, Controller, FailureReason, Group, Owner, Zone};
     use crate::domain::{Number, Value};
     use crate::flow_engine::action::DeviceCommand;
     use crate::flow_engine::flow::{FlowLink, FlowNode, FlowNodeKind};
@@ -1172,7 +1171,7 @@ mod tests {
     const STUB_CONTROLLER_ID: &str = "authorize_dispatches_stub";
 
     fn controlled_device(device_id: &str, controller_id: Option<&'static str>) -> Device {
-        controller_registry::register(Arc::new(StubController(STUB_CONTROLLER_ID)));
+        controller_registry::register_controller(STUB_CONTROLLER_ID, Arc::new(StubController));
 
         let on = BooleanProperty::new("on".to_string(), PropertyType::On, false, None, false);
         let mut device = DeviceBuilder::new(device_id).with_properties(vec![Box::new(on)]).build();
@@ -1302,10 +1301,6 @@ mod tests {
 
     #[async_trait]
     impl Controller for FailingController {
-        fn id(&self) -> &'static str {
-            FAILING_CONTROLLER_ID
-        }
-
         async fn execute(&self, _dispatch_id: DispatchId, command: Command) -> Result<(), Vec<CommandFailure>> {
             let Command::ControlDevice { device, .. } = command else { return Ok(()) };
             Err(vec![CommandFailure {
@@ -1318,7 +1313,7 @@ mod tests {
 
     #[tokio::test]
     async fn dispatch_commands_sends_the_failed_commands_with_their_dispatch_to_the_event_log() {
-        controller_registry::register(Arc::new(FailingController));
+        controller_registry::register_controller(FAILING_CONTROLLER_ID, Arc::new(FailingController));
         let device = controlled_device("dispatch_failing_device", Some(FAILING_CONTROLLER_ID));
         let dispatch_map = HashMap::from([(device.id.clone(), device_command(on_command(), &["flow"]))]);
         let (event_log, mut rx) = mpsc::channel(8);
@@ -1339,14 +1334,10 @@ mod tests {
     }
 
     #[derive(Debug)]
-    struct StubController(&'static str);
+    struct StubController;
 
     #[async_trait]
     impl Controller for StubController {
-        fn id(&self) -> &'static str {
-            self.0
-        }
-
         async fn execute(&self, _dispatch_id: DispatchId, _command: Command) -> Result<(), Vec<CommandFailure>> {
             Ok(())
         }
@@ -1366,7 +1357,7 @@ mod tests {
             zone_id: None,
             group_id: group_id.map(str::to_string),
             device: Arc::new(device),
-            controller: Arc::new(StubController(controller_id)),
+            controller: Arc::new(RegisteredController::new(controller_id, Arc::new(StubController))),
             properties,
             flow_ids,
         };
@@ -1447,7 +1438,7 @@ mod tests {
     }
 
     // The order of the commands is not defined, so they are described and sorted
-    fn describe_commands(commands: &[(Arc<dyn Controller>, Command, Origins)]) -> Vec<String> {
+    fn describe_commands(commands: &[(Arc<RegisteredController>, Command, Origins)]) -> Vec<String> {
         let describe_devices =
             |devices: &[Arc<Device>]| devices.iter().map(|device| device.id.as_str()).collect::<Vec<_>>().join(", ");
         let mut descriptions: Vec<String> = commands

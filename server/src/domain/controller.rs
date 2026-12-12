@@ -5,8 +5,6 @@ use std::fmt::Debug;
 
 #[async_trait]
 pub trait Controller: Debug + Send + Sync {
-    fn id(&self) -> &'static str;
-
     /// Fails with the writes that the integration didn't accept, the other writes may have succeeded.
     async fn execute(&self, dispatch_id: DispatchId, command: Command) -> Result<(), Vec<CommandFailure>>;
 }

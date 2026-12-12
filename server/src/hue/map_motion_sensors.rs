@@ -1,8 +1,8 @@
 use crate::domain::property::{BooleanProperty, DateTimeProperty, NumberProperty, Property, PropertyType, Unit};
 use crate::domain::{Device, DeviceType};
-use crate::hue::controller::CONTROLLER_ID;
 use crate::hue::domain::{DeviceGet, LightLevelGet, MotionGet, TemperatureGet};
 use crate::hue::illuminance::light_level_to_lux;
+use crate::hue::integration::ID;
 use std::collections::HashMap;
 use thiserror::Error;
 
@@ -126,7 +126,7 @@ pub fn map_motion_sensors(
                 last_seen: None,
                 external_id: None,
                 address: None,
-                controller_id: Some(CONTROLLER_ID),
+                controller_id: Some(ID),
             })
         })
         .collect()

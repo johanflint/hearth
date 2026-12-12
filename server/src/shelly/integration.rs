@@ -22,6 +22,8 @@ use tracing::warn;
 
 const SERVICE_TYPE: &str = "_shelly._tcp.local.";
 
+pub(super) const ID: &str = "shelly";
+
 #[derive(Debug)]
 pub struct ShellyIntegration {
     client: Client,
@@ -52,6 +54,10 @@ impl ShellyIntegration {
 
 #[async_trait]
 impl Integration for ShellyIntegration {
+    fn id(&self) -> &'static str {
+        ID
+    }
+
     fn name(&self) -> &'static str {
         "Shelly"
     }

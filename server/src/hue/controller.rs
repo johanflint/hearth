@@ -29,16 +29,10 @@ pub struct HueController {
     config: Arc<AppConfig>,
 }
 
-pub const CONTROLLER_ID: &str = "hue";
-
 const MAX_TRANSITION: Duration = Duration::from_secs(3600);
 
 #[async_trait]
 impl Controller for HueController {
-    fn id(&self) -> &'static str {
-        CONTROLLER_ID
-    }
-
     #[instrument(skip_all)]
     async fn execute(&self, dispatch_id: DispatchId, command: Command) -> Result<(), Vec<CommandFailure>> {
         match command {
