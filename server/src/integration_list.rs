@@ -1,6 +1,6 @@
 use crate::app_config::AppConfig;
+use crate::domain::{Integration, IntegrationError};
 use crate::hue::HueIntegration;
-use crate::integration::{Integration, IntegrationError};
 use crate::mdns_browser::MdnsBrowser;
 use crate::mqtt::MqttService;
 use crate::shelly::ShellyIntegration;

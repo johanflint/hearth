@@ -1,4 +1,5 @@
 use crate::app_config::AppConfig;
+use crate::domain::Discovery;
 use crate::hue::domain::{
     ButtonGet, ContactGet, DeviceGet, DevicePowerGet, HueResponse, LightGet, LightLevelGet, MotionGet, RoomGet,
     TamperGet, TemperatureGet, ZigbeeConnectivityGet, ZoneGet,
@@ -10,7 +11,6 @@ use crate::hue::map_motion_sensors::{MapMotionSensorsError, map_motion_sensors};
 use crate::hue::map_remotes::{MapRemotesError, map_remotes};
 use crate::hue::map_rooms::map_rooms;
 use crate::hue::map_zones::{MapZonesError, map_zones};
-use crate::integration::Discovery;
 use chrono::Utc;
 use reqwest::{Client, StatusCode};
 use serde::de::DeserializeOwned;

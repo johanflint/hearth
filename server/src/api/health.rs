@@ -1,5 +1,5 @@
 use crate::api::ApiState;
-use crate::integration::IntegrationStatus;
+use crate::domain::IntegrationStatus;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
@@ -117,9 +117,8 @@ mod tests {
     use crate::api::test_support::{Fixture, body_json, create_state_with_database};
     use crate::database::DatabaseError;
     use crate::domain::DispatchId;
-    use crate::domain::{Command, CommandFailure, Controller, Event};
+    use crate::domain::{Command, CommandFailure, Controller, Discovery, Event, Integration, IntegrationError};
     use crate::flow_registry::FlowRegistry;
-    use crate::integration::{Discovery, Integration, IntegrationError};
     use async_trait::async_trait;
     use axum::body::Body;
     use axum::http::Request;

@@ -1,6 +1,5 @@
 use crate::domain::property::PropertyLocator;
-use crate::domain::{Connectivity, Event, InitiatedBy};
-use crate::integration::IntegrationError;
+use crate::domain::{Connectivity, Event, InitiatedBy, IntegrationError};
 use crate::mqtt::{MqttMessage, MqttService};
 use crate::shelly::domain::{PresenceZoneStatus, SwitchStatus};
 use crate::shelly::pending_writes::PendingWrites;

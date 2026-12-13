@@ -1,10 +1,9 @@
 use crate::app_config::AppConfig;
-use crate::domain::{Controller, Event};
+use crate::domain::{Controller, Discovery, Event, Integration, IntegrationError, IntegrationStatus, SharedStatus};
 use crate::hue;
 use crate::hue::client::new_client;
 use crate::hue::controller::HueController;
 use crate::hue::pending_writes::PendingWrites;
-use crate::integration::{Discovery, Integration, IntegrationError, IntegrationStatus, SharedStatus};
 use crate::store::StoreSnapshot;
 use async_trait::async_trait;
 use reqwest::Client;

@@ -1,5 +1,5 @@
 use crate::app_config::AppConfig;
-use crate::domain::{Event, InitiatedBy};
+use crate::domain::{Event, InitiatedBy, IntegrationError, IntegrationStatus, SharedStatus};
 use crate::hue::corrections::is_unnoticeable_correction;
 use crate::hue::domain::{ChangedProperty, DataType, LightChanged, ServerSentEventPayload, UnknownProperty};
 use crate::hue::map_connectivity_changed::map_connectivity_changed;
@@ -14,7 +14,6 @@ use crate::hue::map_tamper_changed::map_tamper_changed;
 use crate::hue::map_temperature_changed::map_temperature_changed;
 use crate::hue::map_zones_changed::map_zones_changed;
 use crate::hue::pending_writes::PendingWrites;
-use crate::integration::{IntegrationError, IntegrationStatus, SharedStatus};
 use crate::sse;
 use crate::sse::{Config, ServerSentEvent};
 use crate::store::StoreSnapshot;

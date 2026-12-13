@@ -1,5 +1,5 @@
 use crate::domain::controller::Controller;
-use crate::integration::Integration;
+use crate::domain::integration::Integration;
 use std::collections::HashMap;
 use std::ops::Deref;
 use std::sync::{Arc, LazyLock, RwLock};

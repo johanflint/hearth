@@ -1,6 +1,6 @@
 use crate::core_tasks::CoreTasks;
 use crate::database::Database;
-use crate::integration::Integration;
+use crate::domain::Integration;
 use crate::repositories::UserRepository;
 use crate::services::{
     AttentionService, DeviceService, EventLogService, FlowService, GroupService, PresetService, ZoneService,

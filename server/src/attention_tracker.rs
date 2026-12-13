@@ -1,7 +1,6 @@
 use crate::attention::{Attention, AttentionList, FlowRun, FlowRunReporter, Issue, Subject};
 use crate::domain::property::{EnumProperty, PropertyType};
-use crate::domain::{BatteryState, Connectivity, Device};
-use crate::integration::{Integration, IntegrationStatus};
+use crate::domain::{BatteryState, Connectivity, Device, Integration, IntegrationStatus};
 use crate::store::StoreSnapshot;
 use chrono::{DateTime, Utc};
 use std::str::FromStr;
@@ -169,9 +168,8 @@ mod tests {
     use super::*;
     use crate::domain::DispatchId;
     use crate::domain::property::Property;
-    use crate::domain::{Command, CommandFailure, Controller, Event};
+    use crate::domain::{Command, CommandFailure, Controller, Discovery, Event, IntegrationError, SharedStatus};
     use crate::flow_engine::FlowEngineError;
-    use crate::integration::{Discovery, IntegrationError, SharedStatus};
     use crate::test_support::DeviceBuilder;
     use async_trait::async_trait;
     use chrono::TimeZone;
