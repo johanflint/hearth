@@ -12,7 +12,7 @@ impl From<&Owner> for OwnerView {
     fn from(owner: &Owner) -> Self {
         match owner {
             Owner::Hearth => OwnerView::Hearth,
-            Owner::Integration => OwnerView::Integration,
+            Owner::Integration(_) => OwnerView::Integration,
         }
     }
 }

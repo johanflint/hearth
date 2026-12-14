@@ -156,6 +156,7 @@ mod tests {
     };
     use crate::domain::{BatteryState, Connectivity, ContactState, Device, DeviceType, Group, Owner, Zone};
     use crate::hue::client::new_client;
+    use crate::hue::integration::ID;
     use chrono::{TimeZone, Timelike, Utc};
     use pretty_assertions::assert_eq;
     use std::collections::{BTreeSet, HashMap};
@@ -549,7 +550,7 @@ mod tests {
                 name: "Eetkamer".to_string(),
                 device_ids: BTreeSet::from(["079e0321-7e18-46bc-bc16-fcbc3dd09e30".to_string()]),
                 revision: 0,
-                owner: Owner::Integration,
+                owner: Owner::Integration(ID),
                 external_id: Some("6c1524d8-1fd7-40fc-a6f4-77e5a4146d89".to_string()),
             }]
         );
@@ -561,7 +562,7 @@ mod tests {
                 group_ids: BTreeSet::new(),
                 device_ids: BTreeSet::from(["079e0321-7e18-46bc-bc16-fcbc3dd09e30".to_string()]),
                 revision: 0,
-                owner: Owner::Integration,
+                owner: Owner::Integration(ID),
                 external_id: Some("e2b6a1c4-8f0d-4c39-b7a2-1d9f5e3c6a88".to_string()),
             }]
         );

@@ -40,7 +40,7 @@ mod tests {
 
     #[tokio::test]
     async fn retrieve_zone_returns_the_zone_with_camel_case_fields() {
-        let state = state_with_zones(vec![zone("downstairs", "Downstairs", 3, Owner::Integration)]);
+        let state = state_with_zones(vec![zone("downstairs", "Downstairs", 3, Owner::Integration("hue"))]);
 
         let response = call_retrieve_zone(state, "downstairs").await;
 
@@ -60,7 +60,7 @@ mod tests {
 
     #[rstest]
     #[case::hearth(Owner::Hearth, "hearth")]
-    #[case::integration(Owner::Integration, "integration")]
+    #[case::integration(Owner::Integration("hue"), "integration")]
     #[tokio::test]
     async fn retrieve_zone_returns_the_owner_of_the_zone(#[case] owner: Owner, #[case] expected: &str) {
         let state = state_with_zones(vec![zone("zone", "Zone", 0, owner)]);
@@ -114,8 +114,10 @@ mod tests {
 
     #[tokio::test]
     async fn retrieve_zone_returns_only_the_requested_zone() {
-        let state =
-            state_with_zones(vec![zone("a", "A", 0, Owner::Integration), zone("b", "B", 0, Owner::Integration)]);
+        let state = state_with_zones(vec![
+            zone("a", "A", 0, Owner::Integration("hue")),
+            zone("b", "B", 0, Owner::Integration("hue")),
+        ]);
 
         let response = call_retrieve_zone(state, "b").await;
 
@@ -124,7 +126,7 @@ mod tests {
 
     #[tokio::test]
     async fn retrieve_zone_returns_404_for_an_unknown_zone() {
-        let state = state_with_zones(vec![zone("a", "A", 0, Owner::Integration)]);
+        let state = state_with_zones(vec![zone("a", "A", 0, Owner::Integration("hue"))]);
 
         let response = call_retrieve_zone(state, "unknown").await;
 

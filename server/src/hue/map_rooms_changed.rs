@@ -1,5 +1,6 @@
-use crate::domain::{DeviceType, Event, GroupChanged};
+use crate::domain::{DeviceType, Event, GroupChanged, Owner};
 use crate::hue::domain::{DataType, RoomChanged};
+use crate::hue::integration::ID;
 use crate::hue::map_rooms::grouped_light_id;
 use crate::store::StoreSnapshot;
 use std::collections::BTreeSet;
@@ -28,6 +29,7 @@ fn upsert(room: RoomChanged, snapshot: &StoreSnapshot) -> Vec<Event> {
         device_ids,
         revision: None,
         external_id,
+        owner: Some(Owner::Integration(ID)),
     };
     vec![Event::GroupChanged(group_changed)]
 }
@@ -77,6 +79,7 @@ mod tests {
             device_ids: device_ids.map(|ids| ids.iter().map(|id| id.to_string()).collect()),
             revision: None,
             external_id: None,
+            owner: Some(Owner::Integration(ID)),
         })
     }
 
@@ -139,6 +142,7 @@ mod tests {
                 device_ids: Some(BTreeSet::from(["lamp-a".to_string()])),
                 revision: None,
                 external_id: Some("grouped-light".to_string()),
+                owner: Some(Owner::Integration(ID)),
             })]
         );
     }

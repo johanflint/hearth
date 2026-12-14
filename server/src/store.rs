@@ -1,7 +1,7 @@
 use crate::domain::property::{
     BooleanProperty, ColorProperty, DateTimeProperty, EnumProperty, NumberProperty, Property, PropertyLocator,
 };
-use crate::domain::{Device, Event, Group, GroupChanged, InitiatedBy, Owner, Zone, ZoneChanged};
+use crate::domain::{Device, Event, Group, GroupChanged, InitiatedBy, Zone, ZoneChanged};
 use crate::event_log;
 use crate::event_log::{EventLogMessage, EventLogSender};
 use crate::metrics::{Metric, ResultOutcomeLabel};
@@ -319,7 +319,7 @@ impl Store {
                 gauge!(Metric::StoreGroupCount.name()).set(self.groups.len() as f64);
                 None
             }
-            Event::GroupChanged(GroupChanged { id, name, device_ids, revision, external_id }) => {
+            Event::GroupChanged(GroupChanged { id, name, device_ids, revision, external_id, owner }) => {
                 let group = match self.groups.get(&id) {
                     Some(existing) => {
                         let existing = Group::clone(existing);
@@ -331,15 +331,10 @@ impl Store {
                             ..existing
                         }
                     }
-                    None => match (name, device_ids) {
-                        (Some(name), Some(device_ids)) => Group {
-                            id: id.clone(),
-                            name,
-                            device_ids,
-                            revision: 0,
-                            owner: Owner::Integration,
-                            external_id,
-                        },
+                    None => match (name, device_ids, owner) {
+                        (Some(name), Some(device_ids), Some(owner)) => {
+                            Group { id: id.clone(), name, device_ids, revision: 0, owner, external_id }
+                        }
                         _ => {
                             warn!("⚠️ Ignoring partial update for an unknown group '{id}'");
                             return None;
@@ -377,7 +372,7 @@ impl Store {
                 gauge!(Metric::StoreZoneCount.name()).set(self.zones.len() as f64);
                 None
             }
-            Event::ZoneChanged(ZoneChanged { id, name, group_ids, device_ids, revision, external_id }) => {
+            Event::ZoneChanged(ZoneChanged { id, name, group_ids, device_ids, revision, external_id, owner }) => {
                 let zone = match self.zones.get(&id) {
                     Some(existing) => {
                         let existing = Zone::clone(existing);
@@ -390,14 +385,14 @@ impl Store {
                             ..existing
                         }
                     }
-                    None => match (name, device_ids) {
-                        (Some(name), Some(device_ids)) => Zone {
+                    None => match (name, device_ids, owner) {
+                        (Some(name), Some(device_ids), Some(owner)) => Zone {
                             id: id.clone(),
                             name,
                             group_ids: group_ids.unwrap_or_default(),
                             device_ids,
                             revision: 0,
-                            owner: Owner::Integration,
+                            owner,
                             external_id,
                         },
                         _ => {
@@ -458,7 +453,7 @@ fn changed_property<'a>(devices: &'a DeviceMap, change: &PropertyChange) -> Opti
 mod tests {
     use super::*;
     use crate::domain::DispatchId;
-    use crate::domain::{Group, InitiatedBy, Zone};
+    use crate::domain::{Group, InitiatedBy, Owner, Zone};
     use crate::test_support::DeviceBuilder;
     use chrono::{DateTime, Utc};
     use std::collections::BTreeSet;
@@ -475,7 +470,7 @@ mod tests {
             name: name.to_string(),
             device_ids: device_ids.iter().map(|id| id.to_string()).collect::<BTreeSet<_>>(),
             revision: 0,
-            owner: Owner::Integration,
+            owner: Owner::Integration("hue"),
             external_id: None,
         }
     }
@@ -560,7 +555,7 @@ mod tests {
 
         assert_eq!(update.snapshot.groups.len(), 2);
         assert_eq!(update.snapshot.groups["hearth"].owner, Owner::Hearth);
-        assert_eq!(update.snapshot.groups["hue"].owner, Owner::Integration);
+        assert_eq!(update.snapshot.groups["hue"].owner, Owner::Integration("hue"));
     }
 
     fn group_changed_with_revision(id: &str, revision: u64) -> Event {
@@ -570,6 +565,7 @@ mod tests {
             device_ids: None,
             revision: Some(revision),
             external_id: None,
+            owner: Some(Owner::Integration("hue")),
         })
     }
 
@@ -606,6 +602,7 @@ mod tests {
             device_ids: Some(BTreeSet::from(["a".to_string()])),
             revision: Some(5),
             external_id: None,
+            owner: Some(Owner::Integration("hue")),
         }))
         .await
         .unwrap();
@@ -624,6 +621,7 @@ mod tests {
             device_ids: Some(BTreeSet::from(["b".to_string(), "c".to_string()])),
             revision: Some(1),
             external_id: None,
+            owner: Some(Owner::Integration("hue")),
         }))
         .await
         .unwrap();
@@ -735,7 +733,7 @@ mod tests {
             group_ids: BTreeSet::new(),
             device_ids: device_ids.iter().map(|id| id.to_string()).collect::<BTreeSet<_>>(),
             revision: 0,
-            owner: Owner::Integration,
+            owner: Owner::Integration("hue"),
             external_id: None,
         }
     }
@@ -794,7 +792,7 @@ mod tests {
 
         assert_eq!(update.snapshot.zones.len(), 2);
         assert_eq!(update.snapshot.zones["hearth"].owner, Owner::Hearth);
-        assert_eq!(update.snapshot.zones["hue"].owner, Owner::Integration);
+        assert_eq!(update.snapshot.zones["hue"].owner, Owner::Integration("hue"));
     }
 
     #[tokio::test]
@@ -919,6 +917,7 @@ mod tests {
             device_ids: device_ids.map(|ids| ids.iter().map(|id| id.to_string()).collect::<BTreeSet<_>>()),
             revision: None,
             external_id: None,
+            owner: Some(Owner::Integration("hue")),
         })
     }
 
@@ -929,6 +928,7 @@ mod tests {
             device_ids: None,
             revision: None,
             external_id: Some(external_id.to_string()),
+            owner: Some(Owner::Integration("hue")),
         })
     }
 
@@ -954,6 +954,7 @@ mod tests {
             device_ids: Some(BTreeSet::from(["a".to_string(), "b".to_string()])),
             revision: None,
             external_id: Some("grouped-light".to_string()),
+            owner: Some(Owner::Integration("hue")),
         }))
         .await
         .unwrap();
@@ -1078,6 +1079,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn group_changed_without_an_owner_for_an_unknown_group_is_ignored() {
+        let (tx, mut reactive_rx) = start_store();
+
+        tx.send(Event::GroupChanged(GroupChanged {
+            id: "group".to_string(),
+            name: Some("Group".to_string()),
+            device_ids: Some(BTreeSet::from(["a".to_string()])),
+            revision: None,
+            external_id: None,
+            owner: None,
+        }))
+        .await
+        .unwrap();
+        let update = reactive_rx.recv().await.unwrap();
+
+        assert!(update.snapshot.groups.is_empty());
+    }
+
+    #[tokio::test]
     async fn group_removed_removes_only_that_group() {
         let (tx, mut reactive_rx) = start_store();
         tx.send(Event::DiscoveredGroups(vec![group("first", "First", &["a"]), group("second", "Second", &["b"])]))
@@ -1113,6 +1133,7 @@ mod tests {
             device_ids: device_ids.map(|ids| ids.iter().map(|id| id.to_string()).collect::<BTreeSet<_>>()),
             revision: None,
             external_id: None,
+            owner: Some(Owner::Integration("hue")),
         })
     }
 
@@ -1124,6 +1145,7 @@ mod tests {
             device_ids: None,
             revision: None,
             external_id: Some(external_id.to_string()),
+            owner: Some(Owner::Integration("hue")),
         })
     }
 
@@ -1150,6 +1172,7 @@ mod tests {
             device_ids: Some(BTreeSet::from(["a".to_string(), "b".to_string()])),
             revision: None,
             external_id: Some("grouped-light".to_string()),
+            owner: Some(Owner::Integration("hue")),
         }))
         .await
         .unwrap();
@@ -1232,6 +1255,7 @@ mod tests {
             device_ids: None,
             revision: Some(revision),
             external_id: None,
+            owner: Some(Owner::Integration("hue")),
         })
     }
 
@@ -1269,6 +1293,7 @@ mod tests {
             device_ids: Some(BTreeSet::from(["a".to_string()])),
             revision: Some(5),
             external_id: None,
+            owner: Some(Owner::Integration("hue")),
         }))
         .await
         .unwrap();
@@ -1289,6 +1314,7 @@ mod tests {
             device_ids: None,
             revision: None,
             external_id: None,
+            owner: Some(Owner::Integration("hue")),
         }))
         .await
         .unwrap();
@@ -1321,6 +1347,7 @@ mod tests {
             device_ids: Some(BTreeSet::from(["b".to_string(), "c".to_string()])),
             revision: Some(1),
             external_id: None,
+            owner: Some(Owner::Integration("hue")),
         }))
         .await
         .unwrap();
@@ -1355,6 +1382,7 @@ mod tests {
             device_ids: Some(BTreeSet::new()),
             revision: None,
             external_id: None,
+            owner: Some(Owner::Integration("hue")),
         }))
         .await
         .unwrap();
@@ -1426,6 +1454,26 @@ mod tests {
 
         tx.send(zone_changed("zone", None, Some(&["a"]))).await.unwrap();
         let update = reactive_rx.recv().await.unwrap();
+        assert!(update.snapshot.zones.is_empty());
+    }
+
+    #[tokio::test]
+    async fn zone_changed_without_an_owner_for_an_unknown_zone_is_ignored() {
+        let (tx, mut reactive_rx) = start_store();
+
+        tx.send(Event::ZoneChanged(ZoneChanged {
+            id: "zone".to_string(),
+            name: Some("Zone".to_string()),
+            group_ids: None,
+            device_ids: Some(BTreeSet::from(["a".to_string()])),
+            revision: None,
+            external_id: None,
+            owner: None,
+        }))
+        .await
+        .unwrap();
+        let update = reactive_rx.recv().await.unwrap();
+
         assert!(update.snapshot.zones.is_empty());
     }
 

@@ -1,6 +1,6 @@
 use crate::domain::device::Device;
 use crate::domain::property::{CartesianCoordinate, Gamut, PropertyLocator};
-use crate::domain::{DispatchId, Group, Number, Zone};
+use crate::domain::{DispatchId, Group, Number, Owner, Zone};
 use chrono::{DateTime, Utc};
 use std::collections::BTreeSet;
 
@@ -92,6 +92,7 @@ pub struct GroupChanged {
     pub name: Option<String>,
     pub device_ids: Option<BTreeSet<String>>,
     pub revision: Option<u64>,
+    pub owner: Option<Owner>,
     pub external_id: Option<String>,
 }
 
@@ -102,5 +103,6 @@ pub struct ZoneChanged {
     pub group_ids: Option<BTreeSet<String>>,
     pub device_ids: Option<BTreeSet<String>>,
     pub revision: Option<u64>,
+    pub owner: Option<Owner>,
     pub external_id: Option<String>,
 }

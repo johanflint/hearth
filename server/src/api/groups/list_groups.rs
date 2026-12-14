@@ -67,8 +67,12 @@ mod tests {
 
     #[tokio::test]
     async fn list_groups_returns_the_group_with_camel_case_fields() {
-        let state =
-            create_state_with_snapshot(snapshot(vec![group("living-room", "Living room", 3, Owner::Integration)]));
+        let state = create_state_with_snapshot(snapshot(vec![group(
+            "living-room",
+            "Living room",
+            3,
+            Owner::Integration("hue"),
+        )]));
 
         let response = call_list_groups(state).await;
 
@@ -89,7 +93,7 @@ mod tests {
 
     #[rstest]
     #[case::hearth(Owner::Hearth, "hearth")]
-    #[case::integration(Owner::Integration, "integration")]
+    #[case::integration(Owner::Integration("hue"), "integration")]
     #[tokio::test]
     async fn list_groups_returns_the_owner_of_the_group(#[case] owner: Owner, #[case] expected: &str) {
         let state = create_state_with_snapshot(snapshot(vec![group("group", "Group", 0, owner)]));
@@ -121,9 +125,9 @@ mod tests {
     #[tokio::test]
     async fn list_groups_returns_the_groups_ordered_by_name() {
         let state = create_state_with_snapshot(snapshot(vec![
-            group("1", "Living room", 0, Owner::Integration),
+            group("1", "Living room", 0, Owner::Integration("hue")),
             group("2", "Bedroom", 0, Owner::Hearth),
-            group("3", "Kitchen", 0, Owner::Integration),
+            group("3", "Kitchen", 0, Owner::Integration("hue")),
         ]));
 
         let response = call_list_groups(state).await;

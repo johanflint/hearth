@@ -169,7 +169,7 @@ mod tests {
             name: "Room".to_string(),
             device_ids: ["lamp2", "lamp3"].iter().map(|id| id.to_string()).collect(),
             revision: 0,
-            owner: Owner::Integration,
+            owner: Owner::Integration("hue"),
             external_id: None,
         };
         let groups: GroupMap = HashMap::from([(room.id.clone(), Arc::new(room))]);

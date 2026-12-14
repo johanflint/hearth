@@ -926,7 +926,7 @@ mod tests {
             name: "Room".to_string(),
             device_ids: BTreeSet::from([KNOWN_DEVICE_ID.to_string()]),
             revision: 0,
-            owner: Owner::Integration,
+            owner: Owner::Integration("hue"),
             external_id: None,
         };
         let zone = Zone {

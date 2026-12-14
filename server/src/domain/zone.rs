@@ -51,7 +51,7 @@ mod tests {
             name: id.to_string(),
             device_ids: device_ids.iter().map(|id| id.to_string()).collect(),
             revision: 0,
-            owner: Owner::Integration,
+            owner: Owner::Integration("hue"),
             external_id: None,
         })
     }

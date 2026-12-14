@@ -189,7 +189,8 @@ mod tests {
 
     #[tokio::test]
     async fn delete_zone_returns_422_unprocessable_entity_for_a_zone_owned_by_an_integration() {
-        let Fixture { state, mut store_rx, .. } = create_state(vec![zone("hue", "Hue zone", Owner::Integration)]).await;
+        let Fixture { state, mut store_rx, .. } =
+            create_state(vec![zone("hue", "Hue zone", Owner::Integration("hue"))]).await;
 
         let response = call_delete_zone(state, &delete_uri("hue", 0)).await;
 

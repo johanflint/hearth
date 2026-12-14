@@ -102,7 +102,7 @@ impl ZoneService {
         device_ids: Vec<String>,
     ) -> Result<StoredZone, UpdateZoneError> {
         let store_snapshot = self.snapshot_rx.borrow().clone(); // Cheap
-        if store_snapshot.zones.get(id).is_some_and(|zone| zone.owner == Owner::Integration) {
+        if store_snapshot.zones.get(id).is_some_and(|zone| matches!(zone.owner, Owner::Integration(_))) {
             return Err(UpdateZoneError::NotOwned);
         }
 
@@ -144,6 +144,7 @@ impl ZoneService {
             device_ids: Some(zone.device_ids),
             revision: Some(stored_zone.revision),
             external_id: None,
+            owner: None,
         }));
         Ok(stored_zone)
     }
@@ -151,7 +152,7 @@ impl ZoneService {
     pub async fn delete_zone(&self, id: &str, base_revision: u64) -> Result<(), DeleteZoneError> {
         let store_snapshot = self.snapshot_rx.borrow().clone(); // Cheap
         let zone = store_snapshot.zones.get(id).ok_or(DeleteZoneError::NotFound)?;
-        if zone.owner == Owner::Integration {
+        if matches!(zone.owner, Owner::Integration(_)) {
             return Err(DeleteZoneError::NotOwned);
         }
         if zone.revision != base_revision {
@@ -281,7 +282,7 @@ mod tests {
             group_ids: BTreeSet::new(),
             device_ids: BTreeSet::new(),
             revision: 0,
-            owner: Owner::Integration,
+            owner: Owner::Integration("hue"),
             external_id: None,
         })
     }
@@ -740,6 +741,7 @@ mod tests {
                 device_ids: Some(set(&["a", "b"])),
                 revision: Some(1),
                 external_id: None,
+                owner: None,
             })
         );
         assert!(store_rx.try_recv().is_err(), "only one event must be sent");

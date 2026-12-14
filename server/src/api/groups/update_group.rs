@@ -104,7 +104,7 @@ mod tests {
             name: "Hue room".to_string(),
             device_ids: BTreeSet::from(["a".to_string()]),
             revision: 0,
-            owner: Owner::Integration,
+            owner: Owner::Integration("hue"),
             external_id: None,
         }
     }

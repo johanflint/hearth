@@ -44,7 +44,7 @@ mod tests {
 
     #[tokio::test]
     async fn retrieve_group_returns_the_group_with_camel_case_fields() {
-        let state = state_with_groups(vec![group("living-room", "Living room", 3, Owner::Integration)]);
+        let state = state_with_groups(vec![group("living-room", "Living room", 3, Owner::Integration("hue"))]);
 
         let response = call_retrieve_group(state, "living-room").await;
 
@@ -63,7 +63,7 @@ mod tests {
 
     #[rstest]
     #[case::hearth(Owner::Hearth, "hearth")]
-    #[case::integration(Owner::Integration, "integration")]
+    #[case::integration(Owner::Integration("hue"), "integration")]
     #[tokio::test]
     async fn retrieve_group_returns_the_owner_of_the_group(#[case] owner: Owner, #[case] expected: &str) {
         let state = state_with_groups(vec![group("group", "Group", 0, owner)]);
@@ -101,8 +101,10 @@ mod tests {
 
     #[tokio::test]
     async fn retrieve_group_returns_only_the_requested_group() {
-        let state =
-            state_with_groups(vec![group("a", "A", 0, Owner::Integration), group("b", "B", 0, Owner::Integration)]);
+        let state = state_with_groups(vec![
+            group("a", "A", 0, Owner::Integration("hue")),
+            group("b", "B", 0, Owner::Integration("hue")),
+        ]);
 
         let response = call_retrieve_group(state, "b").await;
 
@@ -111,7 +113,7 @@ mod tests {
 
     #[tokio::test]
     async fn retrieve_group_returns_404_for_an_unknown_group() {
-        let state = state_with_groups(vec![group("a", "A", 0, Owner::Integration)]);
+        let state = state_with_groups(vec![group("a", "A", 0, Owner::Integration("hue"))]);
 
         let response = call_retrieve_group(state, "unknown").await;
 

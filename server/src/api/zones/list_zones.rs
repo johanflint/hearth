@@ -72,7 +72,8 @@ mod tests {
 
     #[tokio::test]
     async fn list_zones_returns_the_zone_with_camel_case_fields() {
-        let state = create_state_with_snapshot(snapshot(vec![zone("downstairs", "Downstairs", 3, Owner::Integration)]));
+        let state =
+            create_state_with_snapshot(snapshot(vec![zone("downstairs", "Downstairs", 3, Owner::Integration("hue"))]));
 
         let response = call_list_zones(state).await;
 
@@ -94,7 +95,7 @@ mod tests {
 
     #[rstest]
     #[case::hearth(Owner::Hearth, "hearth")]
-    #[case::integration(Owner::Integration, "integration")]
+    #[case::integration(Owner::Integration("hue"), "integration")]
     #[tokio::test]
     async fn list_zones_returns_the_owner_of_the_zone(#[case] owner: Owner, #[case] expected: &str) {
         let state = create_state_with_snapshot(snapshot(vec![zone("zone", "Zone", 0, owner)]));
@@ -143,9 +144,9 @@ mod tests {
     #[tokio::test]
     async fn list_zones_returns_the_zones_ordered_by_name() {
         let state = create_state_with_snapshot(snapshot(vec![
-            zone("1", "Upstairs", 0, Owner::Integration),
+            zone("1", "Upstairs", 0, Owner::Integration("hue")),
             zone("2", "Garden", 0, Owner::Hearth),
-            zone("3", "Downstairs", 0, Owner::Integration),
+            zone("3", "Downstairs", 0, Owner::Integration("hue")),
         ]));
 
         let response = call_list_zones(state).await;

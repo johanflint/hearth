@@ -108,7 +108,7 @@ mod tests {
             group_ids: BTreeSet::new(),
             device_ids: set(&["a"]),
             revision: 0,
-            owner: Owner::Integration,
+            owner: Owner::Integration("hue"),
             external_id: Some("external".to_string()),
         }
     }
