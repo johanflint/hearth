@@ -1,12 +1,12 @@
 use crate::domain::property::{
     BooleanProperty, ColorProperty, DateTimeProperty, EnumProperty, NumberProperty, Property, PropertyLocator,
 };
-use crate::domain::{Device, Event, Group, GroupChanged, InitiatedBy, Zone, ZoneChanged};
+use crate::domain::{Device, Discovery, Event, Group, GroupChanged, InitiatedBy, Zone, ZoneChanged};
 use crate::event_log;
 use crate::event_log::{EventLogMessage, EventLogSender};
 use crate::metrics::{Metric, ResultOutcomeLabel};
 use crate::property_changed_reducer::reduce_property_changed_event;
-use crate::reconciliation::reconcile_devices;
+use crate::reconciliation::{reconcile_devices, reconcile_owned};
 use chrono::Utc;
 use metrics::{counter, gauge};
 use std::collections::HashMap;
@@ -114,7 +114,7 @@ impl Store {
     pub async fn listen(&mut self) {
         while let Some(event) = self.rx.recv().await {
             // Clients refetch all devices, as these events can change, add and remove many at once
-            let devices_discovered = matches!(event, Event::DiscoveredDevices(_) | Event::DevicesReconciled { .. });
+            let devices_discovered = matches!(event, Event::DiscoveredDevices(_) | Event::IntegrationReconciled { .. });
             // The previous snapshot still holds the devices as they were before this event
             let previous_devices = Arc::clone(&self.notifier_rx.borrow().devices);
             let changed = self.apply_event(event);
@@ -164,13 +164,21 @@ impl Store {
                 gauge!(Metric::StoreDeviceCount.name()).set(self.devices.len() as f64);
                 None
             }
-            Event::DevicesReconciled { integration_id, devices } => {
+            Event::IntegrationReconciled { integration_id, discovery: Discovery { devices, groups, zones } } => {
+                debug!("🔵 Reconciling integration '{integration_id}'...");
                 let num_devices = devices.len();
-                debug!("🔵 Reconciling {num_devices} device(s) of integration '{integration_id}'...");
+                let num_groups = groups.len();
+                let num_zones = zones.len();
                 self.devices = reconcile_devices(integration_id, &self.devices, devices, Utc::now());
-                info!("🔵 Reconciling {num_devices} device(s) of integration '{integration_id}'... OK");
+                self.groups = reconcile_owned(integration_id, &self.groups, groups);
+                self.zones = reconcile_owned(integration_id, &self.zones, zones);
+                info!(
+                    "🔵 Reconciling integration '{integration_id}'... OK, {num_devices} device(s), {num_groups} group(s), {num_zones} zone(s)"
+                );
 
                 gauge!(Metric::StoreDeviceCount.name()).set(self.devices.len() as f64);
+                gauge!(Metric::StoreGroupCount.name()).set(self.groups.len() as f64);
+                gauge!(Metric::StoreZoneCount.name()).set(self.zones.len() as f64);
                 // Reconciled changes happened while disconnected, so no reactive flows run for them
                 None
             }
@@ -1811,12 +1819,35 @@ mod tests {
         let (tx, mut reactive_rx, mut updates_rx) = start_store_with_client();
         let device = Device { controller_id: Some("hue"), ..DeviceBuilder::new("device").build() };
 
-        tx.send(Event::DevicesReconciled { integration_id: "hue", devices: vec![device] }).await.unwrap();
+        let discovery = Discovery { devices: vec![device], groups: vec![], zones: vec![] };
+
+        tx.send(Event::IntegrationReconciled { integration_id: "hue", discovery }).await.unwrap();
 
         let update = reactive_rx.recv().await.expect("expected a reactive update");
         assert!(update.snapshot.devices.contains_key("device"));
         assert_eq!(update.changed, None, "reconciled changes must not run reactive flows");
         assert!(matches!(updates_rx.try_recv(), Ok(DeviceUpdate::DevicesDiscovered)));
+    }
+
+    #[tokio::test]
+    async fn integration_reconciled_reconciles_the_groups_and_zones() {
+        let (tx, mut reactive_rx) = start_store_with(
+            vec![hearth_group("hearth", "Hearth", &["a"]), group("removed", "Removed", &["a"])],
+            vec![hearth_zone("hearth", "Hearth", &["a"]), zone("removed", "Removed", &["a"])],
+        );
+        let discovery = Discovery {
+            devices: vec![],
+            groups: vec![group("added", "Added", &["a"])],
+            zones: vec![zone("added", "Added", &["a"])],
+        };
+
+        tx.send(Event::IntegrationReconciled { integration_id: "hue", discovery }).await.unwrap();
+        let update = reactive_rx.recv().await.unwrap();
+
+        let group_ids: BTreeSet<_> = update.snapshot.groups.keys().map(String::as_str).collect();
+        let zone_ids: BTreeSet<_> = update.snapshot.zones.keys().map(String::as_str).collect();
+        assert_eq!(group_ids, BTreeSet::from(["added", "hearth"]));
+        assert_eq!(zone_ids, BTreeSet::from(["added", "hearth"]));
     }
 
     #[tokio::test]

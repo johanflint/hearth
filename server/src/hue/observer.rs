@@ -277,7 +277,7 @@ fn describe(result: Result<(), JoinError>) -> &'static str {
 }
 
 /// The stream isn't resumed, so the events missed while disconnected are lost and each connection starts by
-/// reconciling the devices.
+/// reconciling its devices, groups and zones.
 /// Events of the new connection wait in the channel until then.
 #[derive(Clone)]
 struct Reconciler {
@@ -287,15 +287,15 @@ struct Reconciler {
 
 impl Reconciler {
     async fn reconcile(&self, tx: &Sender<Event>) {
-        let devices = match discover(&self.client, &self.config).await {
-            Ok(discovery) => discovery.devices,
+        let discovery = match discover(&self.client, &self.config).await {
+            Ok(discovery) => discovery,
             Err(e) => {
-                warn!("⚠️ Unable to reconcile Hue devices, changes missed while disconnected stay missed: {e}");
+                warn!("⚠️ Unable to reconcile Hue, changes missed while disconnected stay missed: {e}");
                 return;
             }
         };
-        if let Err(e) = tx.send(Event::DevicesReconciled { integration_id: ID, devices }).await {
-            warn!("⚠️ Unable to send the reconciled Hue devices: {e}");
+        if let Err(e) = tx.send(Event::IntegrationReconciled { integration_id: ID, discovery }).await {
+            warn!("⚠️ Unable to send the reconciled Hue discovery: {e}");
         }
     }
 }
@@ -412,7 +412,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn processor_reconciles_the_devices_when_connected() {
+    async fn processor_reconciles_the_integration_when_connected() {
         let mut server = mockito::Server::new_async().await;
         for resource in HUE_RESOURCES {
             let file_name = match resource {
@@ -430,11 +430,13 @@ mod tests {
 
         let events = process_connected(server.url()).await;
 
-        let [Event::DevicesReconciled { integration_id, devices }] = events.as_slice() else {
-            panic!("expected only the reconciled devices, got {events:?}");
+        let [Event::IntegrationReconciled { integration_id, discovery }] = events.as_slice() else {
+            panic!("expected only the reconciled integration, got {events:?}");
         };
         assert_eq!(*integration_id, ID);
-        assert!(!devices.is_empty(), "expected the discovered devices");
+        assert!(!discovery.devices.is_empty(), "expected the discovered devices");
+        assert!(!discovery.groups.is_empty(), "expected the discovered groups");
+        assert!(!discovery.zones.is_empty(), "expected the discovered zones");
     }
 
     #[tokio::test]

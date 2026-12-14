@@ -1,15 +1,15 @@
 use crate::domain::device::Device;
 use crate::domain::property::{CartesianCoordinate, Gamut, PropertyLocator};
-use crate::domain::{DispatchId, Group, Number, Owner, Zone};
+use crate::domain::{Discovery, DispatchId, Group, Number, Owner, Zone};
 use chrono::{DateTime, Utc};
 use std::collections::BTreeSet;
 
 #[derive(PartialEq, Debug)]
 pub enum Event {
     DiscoveredDevices(Vec<Device>),
-    DevicesReconciled {
+    IntegrationReconciled {
         integration_id: &'static str,
-        devices: Vec<Device>,
+        discovery: Discovery,
     },
     BooleanPropertyChanged {
         device_id: String,
