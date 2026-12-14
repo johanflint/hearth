@@ -1,6 +1,7 @@
 use crate::domain::property::{BooleanProperty, Property, PropertyType};
-use crate::domain::{Device, Event, ZoneChanged};
+use crate::domain::{Device, Event, Owner, ZoneChanged};
 use crate::hue::domain::{DataType, ZoneChanged as HueZoneChanged};
+use crate::hue::integration::ID;
 use crate::hue::map_rooms::grouped_light_id;
 use crate::store::StoreSnapshot;
 
@@ -24,6 +25,7 @@ fn upsert(zone: HueZoneChanged, snapshot: &StoreSnapshot) -> Vec<Event> {
         device_ids,
         revision: None,
         external_id,
+        owner: Some(Owner::Integration(ID)),
     };
     vec![Event::ZoneChanged(zone_changed)]
 }
@@ -86,6 +88,7 @@ mod tests {
             device_ids: device_ids.map(|ids| ids.iter().map(|id| id.to_string()).collect()),
             revision: None,
             external_id: None,
+            owner: Some(Owner::Integration(ID)),
         })
     }
 
@@ -164,6 +167,7 @@ mod tests {
                 device_ids: Some(BTreeSet::from(["device-a".to_string()])),
                 revision: None,
                 external_id: Some("grouped-light".to_string()),
+                owner: Some(Owner::Integration(ID)),
             })]
         );
     }

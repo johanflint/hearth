@@ -1,6 +1,5 @@
 use crate::app_config::AppConfig;
-use crate::domain::{Controller, Event};
-use crate::integration::{Discovery, Integration, IntegrationError, IntegrationStatus};
+use crate::domain::{Controller, Discovery, Event, Integration, IntegrationError, IntegrationStatus};
 use crate::mdns_browser::MdnsBrowser;
 use crate::mdns_resolver::MdnsResolver;
 use crate::mqtt::MqttService;
@@ -21,6 +20,8 @@ use tokio::sync::watch::Receiver as WatchReceiver;
 use tracing::warn;
 
 const SERVICE_TYPE: &str = "_shelly._tcp.local.";
+
+pub(super) const ID: &str = "shelly";
 
 #[derive(Debug)]
 pub struct ShellyIntegration {
@@ -52,6 +53,10 @@ impl ShellyIntegration {
 
 #[async_trait]
 impl Integration for ShellyIntegration {
+    fn id(&self) -> &'static str {
+        ID
+    }
+
     fn name(&self) -> &'static str {
         "Shelly"
     }

@@ -1,5 +1,6 @@
 use crate::domain::{Owner, Zone};
 use crate::hue::domain::{LightGet, ZoneGet};
+use crate::hue::integration::ID;
 use crate::hue::map_rooms::grouped_light_id;
 use std::collections::BTreeSet;
 use thiserror::Error;
@@ -25,7 +26,7 @@ fn map_zone(zone: ZoneGet, lights: &[LightGet]) -> Result<Zone, MapZonesError> {
         group_ids: BTreeSet::new(), // Hue zones never contain rooms (groups)
         device_ids,
         revision: 0,
-        owner: Owner::Integration,
+        owner: Owner::Integration(ID),
         external_id,
     })
 }
@@ -92,7 +93,7 @@ mod tests {
                 group_ids: BTreeSet::new(),
                 device_ids: ids(&["device-1", "device-2"]),
                 revision: 0,
-                owner: Owner::Integration,
+                owner: Owner::Integration("hue"),
                 external_id: Some("grouped-light".to_string()),
             }]
         );

@@ -1,7 +1,6 @@
 use crate::attention::{Attention, AttentionList, FlowRun, FlowRunReporter, Issue, Subject};
 use crate::domain::property::{EnumProperty, PropertyType};
-use crate::domain::{BatteryState, Connectivity, Device};
-use crate::integration::{Integration, IntegrationStatus};
+use crate::domain::{BatteryState, Connectivity, Device, Integration, IntegrationStatus};
 use crate::store::StoreSnapshot;
 use chrono::{DateTime, Utc};
 use std::str::FromStr;
@@ -148,10 +147,10 @@ fn attention_for_integrations(
 ) -> Vec<Attention> {
     integrations
         .iter()
-        .map(|integration| (integration.name(), integration.status()))
+        .map(|integration| (integration.id(), integration.status()))
         .filter(|(_, status)| matches!(status, IntegrationStatus::Degraded | IntegrationStatus::Down))
-        .map(|(integration_name, status)| {
-            let subject = Subject::Integration(integration_name.to_string());
+        .map(|(integration_id, status)| {
+            let subject = Subject::Integration(integration_id.to_string());
             let issue = Issue::Integration(status);
             let since = since_of(previous, &subject, &issue, now);
             Attention { subject, issue, since }
@@ -169,9 +168,8 @@ mod tests {
     use super::*;
     use crate::domain::DispatchId;
     use crate::domain::property::Property;
-    use crate::domain::{Command, CommandFailure, Controller, Event};
+    use crate::domain::{Command, CommandFailure, Controller, Discovery, Event, IntegrationError, SharedStatus};
     use crate::flow_engine::FlowEngineError;
-    use crate::integration::{Discovery, IntegrationError, SharedStatus};
     use crate::test_support::DeviceBuilder;
     use async_trait::async_trait;
     use chrono::TimeZone;
@@ -187,10 +185,6 @@ mod tests {
 
     #[async_trait]
     impl Controller for StubController {
-        fn id(&self) -> &'static str {
-            "stub"
-        }
-
         async fn execute(&self, _dispatch_id: DispatchId, _command: Command) -> Result<(), Vec<CommandFailure>> {
             Ok(())
         }
@@ -198,14 +192,18 @@ mod tests {
 
     #[derive(Debug)]
     struct StubIntegration {
-        name: &'static str,
+        id: &'static str,
         status: SharedStatus,
     }
 
     #[async_trait]
     impl Integration for StubIntegration {
+        fn id(&self) -> &'static str {
+            self.id
+        }
+
         fn name(&self) -> &'static str {
-            self.name
+            unimplemented!()
         }
 
         fn enabled(&self) -> bool {
@@ -230,13 +228,13 @@ mod tests {
     }
 
     /// The integration and the handle to change its status
-    fn stub(name: &'static str, status: IntegrationStatus) -> (Arc<dyn Integration>, SharedStatus) {
+    fn stub(id: &'static str, status: IntegrationStatus) -> (Arc<dyn Integration>, SharedStatus) {
         let status = SharedStatus::new(status);
-        (Arc::new(StubIntegration { name, status: status.clone() }), status)
+        (Arc::new(StubIntegration { id, status: status.clone() }), status)
     }
 
-    fn integration_subject(name: &str) -> Subject {
-        Subject::Integration(name.into())
+    fn integration_subject(id: &str) -> Subject {
+        Subject::Integration(id.into())
     }
 
     fn at(minute: u32) -> DateTime<Utc> {

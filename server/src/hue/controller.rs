@@ -29,16 +29,10 @@ pub struct HueController {
     config: Arc<AppConfig>,
 }
 
-pub const CONTROLLER_ID: &str = "hue";
-
 const MAX_TRANSITION: Duration = Duration::from_secs(3600);
 
 #[async_trait]
 impl Controller for HueController {
-    fn id(&self) -> &'static str {
-        CONTROLLER_ID
-    }
-
     #[instrument(skip_all)]
     async fn execute(&self, dispatch_id: DispatchId, command: Command) -> Result<(), Vec<CommandFailure>> {
         match command {
@@ -455,6 +449,7 @@ mod tests {
     use crate::domain::property::{CartesianCoordinate, Gamut};
     use crate::hue::client::new_client;
     use crate::hue::domain::LightChanged;
+    use crate::hue::integration::ID;
     use crate::test_support::DeviceBuilder;
     use mockito::{Matcher, Mock, ServerGuard};
     use rstest::rstest;
@@ -897,7 +892,7 @@ mod tests {
             name: "Room".to_string(),
             device_ids: devices.iter().map(|device| device.id.clone()).collect(),
             revision: 1,
-            owner: Owner::Integration,
+            owner: Owner::Integration(ID),
             external_id: external_id.map(str::to_string),
         };
         Command::ControlGroup { group: Arc::new(group), devices, property: Arc::new(property) }
@@ -914,7 +909,7 @@ mod tests {
             group_ids: BTreeSet::new(),
             device_ids: devices.iter().map(|device| device.id.clone()).collect(),
             revision: 1,
-            owner: Owner::Integration,
+            owner: Owner::Integration(ID),
             external_id: external_id.map(str::to_string),
         };
         Command::ControlZone { zone: Arc::new(zone), devices, property: Arc::new(property) }

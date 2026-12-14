@@ -15,8 +15,6 @@ use std::time::Instant;
 use tokio::sync::watch::Receiver as WatchReceiver;
 use tracing::{info, instrument, warn};
 
-pub const CONTROLLER_ID: &str = "shelly";
-
 #[derive(Debug)]
 pub struct ShellyController {
     client: Client,
@@ -26,10 +24,6 @@ pub struct ShellyController {
 
 #[async_trait]
 impl Controller for ShellyController {
-    fn id(&self) -> &'static str {
-        CONTROLLER_ID
-    }
-
     #[instrument(skip_all)]
     async fn execute(&self, dispatch_id: DispatchId, command: Command) -> Result<(), Vec<CommandFailure>> {
         match command {

@@ -1,6 +1,6 @@
 use crate::app_config::AppConfig;
+use crate::domain::{Integration, IntegrationError};
 use crate::hue::HueIntegration;
-use crate::integration::{Integration, IntegrationError};
 use crate::mdns_browser::MdnsBrowser;
 use crate::mqtt::MqttService;
 use crate::shelly::ShellyIntegration;
@@ -68,8 +68,8 @@ mod tests {
 
         let integrations = integrations(config, store_rx, None, None).unwrap();
 
-        let names: Vec<&str> = integrations.iter().map(|integration| integration.name()).collect();
-        assert_eq!(names, vec!["Hue"]);
+        let ids: Vec<&str> = integrations.iter().map(|integration| integration.id()).collect();
+        assert_eq!(ids, vec!["hue"]);
     }
 
     #[test]

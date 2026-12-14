@@ -4,11 +4,10 @@ use crate::attention_tracker::AttentionTracker;
 use crate::cli::Cli;
 use crate::core_tasks::CoreTasks;
 use crate::database::Database;
-use crate::domain::{Event, Group, Zone, controller_registry};
+use crate::domain::{Discovery, Event, Group, Zone, controller_registry};
 use crate::execute_flows::FlowRunEnvironment;
 use crate::flow_engine::{SchedulerCommand, scheduler};
 use crate::flow_registry::FlowRegistry;
-use crate::integration::Discovery;
 use crate::integration_list::{enabled_only, integrations};
 use crate::mdns_browser::MdnsBrowser;
 use crate::metrics_layer::MetricsLayer;
@@ -50,7 +49,6 @@ mod flow_loader;
 mod flow_registry;
 mod geo_location_deserializer;
 mod hue;
-mod integration;
 mod integration_list;
 mod mdns_browser;
 mod mdns_resolver;
@@ -61,6 +59,7 @@ mod mqtt_security;
 mod preset_loader;
 mod preset_registry;
 mod property_changed_reducer;
+mod reconciliation;
 mod repositories;
 mod server;
 mod services;
@@ -144,7 +143,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mdns_browser = mdns_browser.as_ref();
     let integrations = enabled_only(integrations(config.clone(), store.notifier(), mdns_browser, mqtt_service)?);
     for integration in &integrations {
-        controller_registry::register(integration.controller());
+        controller_registry::register(integration.as_ref());
     }
     info!("✅  Initialized controllers");
 

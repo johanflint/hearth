@@ -3,8 +3,8 @@ use crate::domain::property::{
 };
 use crate::domain::{Device, DeviceType};
 use crate::extensions::unsigned_ints_ext::MirekConversions;
-use crate::hue::controller::CONTROLLER_ID;
 use crate::hue::domain::{DeviceGet, LightGet};
+use crate::hue::integration::ID;
 use std::collections::HashMap;
 use thiserror::Error;
 
@@ -83,7 +83,7 @@ pub fn map_lights(
                 last_seen: None,
                 external_id: None,
                 address: None,
-                controller_id: Some(CONTROLLER_ID),
+                controller_id: Some(ID),
             })
         })
         .collect()

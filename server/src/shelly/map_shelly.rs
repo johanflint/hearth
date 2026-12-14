@@ -1,7 +1,7 @@
 use crate::domain::property::{BooleanProperty, EnumProperty, Property, PropertyType};
 use crate::domain::{Connectivity, Device, DeviceType};
-use crate::shelly::controller::CONTROLLER_ID;
 use crate::shelly::domain::{Component, PresenceZoneStatus, SwitchStatus};
+use crate::shelly::integration::ID;
 use crate::shelly::prober::ProbedDevice;
 use chrono::{DateTime, Utc};
 use std::collections::HashMap;
@@ -46,7 +46,7 @@ pub fn map_shelly(probed_device: &ProbedDevice, now: DateTime<Utc>) -> Option<De
         last_seen: Some(now),
         external_id: None,
         address: Some(probed_device.address.to_string()),
-        controller_id: Some(CONTROLLER_ID),
+        controller_id: Some(ID),
     })
 }
 

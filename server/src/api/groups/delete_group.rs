@@ -182,7 +182,7 @@ mod tests {
     #[tokio::test]
     async fn delete_group_returns_422_unprocessable_entity_for_a_group_owned_by_an_integration() {
         let Fixture { state, mut store_rx, .. } =
-            create_state(vec![group("hue", "Hue room", Owner::Integration)]).await;
+            create_state(vec![group("hue", "Hue room", Owner::Integration("hue"))]).await;
 
         let response = call_delete_group(state, &delete_uri("hue", 0)).await;
 

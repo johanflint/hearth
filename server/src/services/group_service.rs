@@ -97,7 +97,7 @@ impl GroupService {
 
         let snapshot = self.snapshot_rx.borrow().clone();
         match snapshot.groups.get(id) {
-            Some(group) if group.owner == Owner::Integration => return Err(UpdateGroupError::NotOwned),
+            Some(group) if matches!(group.owner, Owner::Integration(_)) => return Err(UpdateGroupError::NotOwned),
             _ => {}
         }
 
@@ -121,6 +121,7 @@ impl GroupService {
             device_ids: Some(device_ids),
             revision: Some(stored_group.revision),
             external_id: None,
+            owner: None,
         }));
         Ok(stored_group)
     }
@@ -128,7 +129,7 @@ impl GroupService {
     pub async fn delete_group(&self, id: &str, base_revision: u64) -> Result<(), DeleteGroupError> {
         let store_snapshot = self.snapshot_rx.borrow().clone(); // Cheap
         let group = store_snapshot.groups.get(id).ok_or(DeleteGroupError::NotFound)?;
-        if group.owner == Owner::Integration {
+        if matches!(group.owner, Owner::Integration(_)) {
             return Err(DeleteGroupError::NotOwned);
         }
         if group.revision != base_revision {
@@ -252,7 +253,7 @@ mod tests {
             name: name.to_string(),
             device_ids: BTreeSet::new(),
             revision: 0,
-            owner: Owner::Integration,
+            owner: Owner::Integration("hue"),
             external_id: None,
         })
     }
@@ -627,6 +628,7 @@ mod tests {
                 device_ids: Some(set(&["a", "b"])),
                 revision: Some(1),
                 external_id: None,
+                owner: None,
             })
         );
         assert!(store_rx.try_recv().is_err(), "only one event must be sent");

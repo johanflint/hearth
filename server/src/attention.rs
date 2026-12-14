@@ -1,6 +1,5 @@
-use crate::domain::{BatteryState, Connectivity};
+use crate::domain::{BatteryState, Connectivity, IntegrationStatus};
 use crate::flow_engine::FlowEngineError;
-use crate::integration::IntegrationStatus;
 use chrono::{DateTime, Utc};
 use std::sync::Arc;
 use tokio::sync::mpsc;

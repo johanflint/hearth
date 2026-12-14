@@ -99,7 +99,7 @@ mod tests {
             name: name.to_string(),
             device_ids: BTreeSet::new(),
             revision: 0,
-            owner: Owner::Integration,
+            owner: Owner::Integration("hue"),
             external_id: Some("external".to_string()),
         }
     }

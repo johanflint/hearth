@@ -1,5 +1,6 @@
 use crate::domain::{Group, Owner};
 use crate::hue::domain::{HueOwner, RoomGet};
+use crate::hue::integration::ID;
 use std::collections::{BTreeSet, HashSet};
 
 const GROUPED_LIGHT: &str = "grouped_light";
@@ -26,7 +27,7 @@ pub fn map_rooms(rooms: Vec<RoomGet>, light_device_ids: &HashSet<String>) -> Vec
                 name: room.metadata.name,
                 device_ids,
                 revision: 0,
-                owner: Owner::Integration,
+                owner: Owner::Integration(ID),
                 external_id: grouped_light_id,
             })
         })
@@ -77,7 +78,7 @@ mod tests {
                 name: "Living room".to_string(),
                 device_ids: device_ids(&["lamp-1", "lamp-2"]),
                 revision: 0,
-                owner: Owner::Integration,
+                owner: Owner::Integration("hue"),
                 external_id: Some("grouped-light".to_string()),
             }]
         );

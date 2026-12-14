@@ -98,12 +98,11 @@ mod tests {
         VALID_FLOW_ID, VALID_FLOW_JSON, body_json, create_state_with_attention, create_state_with_flows,
     };
     use crate::attention::AttentionList;
-    use crate::domain::{BatteryState, Connectivity, Device};
+    use crate::domain::{BatteryState, Connectivity, Device, IntegrationStatus};
     use crate::flow_engine::VersionedFlow;
     use crate::flow_loader;
     use crate::flow_loader::SerializedFlow;
     use crate::flow_registry::FlowRegistry;
-    use crate::integration::IntegrationStatus;
     use crate::services::AttentionService;
     use crate::store::StoreSnapshot;
     use crate::test_support::DeviceBuilder;

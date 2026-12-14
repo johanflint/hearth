@@ -26,8 +26,7 @@ mod tests {
     use crate::api::attention::router;
     use crate::api::test_support::create_state_with_snapshot;
     use crate::attention::{Attention, AttentionList, Issue, Subject};
-    use crate::domain::{BatteryState, Connectivity, Device};
-    use crate::integration::IntegrationStatus;
+    use crate::domain::{BatteryState, Connectivity, Device, IntegrationStatus};
     use crate::services::AttentionService;
     use crate::store::StoreSnapshot;
     use crate::test_support::DeviceBuilder;
