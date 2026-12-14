@@ -59,6 +59,7 @@ mod mqtt_security;
 mod preset_loader;
 mod preset_registry;
 mod property_changed_reducer;
+mod reconciliation;
 mod repositories;
 mod server;
 mod services;

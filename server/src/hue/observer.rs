@@ -1,7 +1,9 @@
 use crate::app_config::AppConfig;
 use crate::domain::{Event, InitiatedBy, IntegrationError, IntegrationStatus, SharedStatus};
 use crate::hue::corrections::is_unnoticeable_correction;
+use crate::hue::discoverer::discover;
 use crate::hue::domain::{ChangedProperty, DataType, LightChanged, ServerSentEventPayload, UnknownProperty};
+use crate::hue::integration::ID;
 use crate::hue::map_connectivity_changed::map_connectivity_changed;
 use crate::hue::map_contact_sensors_changed::map_contact_sensors_changed;
 use crate::hue::map_device_power_changed::map_device_power_changed;
@@ -15,7 +17,7 @@ use crate::hue::map_temperature_changed::map_temperature_changed;
 use crate::hue::map_zones_changed::map_zones_changed;
 use crate::hue::pending_writes::PendingWrites;
 use crate::sse;
-use crate::sse::{Config, ServerSentEvent};
+use crate::sse::{Config, SseMessage};
 use crate::store::StoreSnapshot;
 use chrono::Utc;
 use reqwest::Client;
@@ -28,7 +30,7 @@ use tokio::task;
 use tokio::task::JoinError;
 use tracing::{debug, info, instrument, trace, warn};
 
-type HueEvent = ServerSentEvent<Vec<ServerSentEventPayload>>;
+type HueMessage = SseMessage<Vec<ServerSentEventPayload>>;
 
 #[instrument(skip_all)]
 pub async fn observe(
@@ -37,7 +39,7 @@ pub async fn observe(
     store_rx: WatchReceiver<StoreSnapshot>,
     status: SharedStatus,
     client: &Client,
-    config: &AppConfig,
+    config: Arc<AppConfig>,
 ) -> Result<(), IntegrationError> {
     let sse_config = Config {
         url: config.hue().url().to_owned(),
@@ -45,20 +47,32 @@ pub async fn observe(
         retry_max_delay: config.hue().retry_max_delay_ms(),
         stale_connection_timeout_ms: config.hue().stale_connection_timeout_ms(),
         send_timeout_ms: config.hue().send_timeout_ms(),
+        resume: false, // The Reconciler catches up instead, replayed events would be older than its snapshot
     };
     let buffer_size = config.core().store_buffer_size();
     let client = client.clone();
-    task::spawn(supervise_hue_pipeline(tx, client, pending_writes, store_rx, sse_config, buffer_size, status));
+    let reconciler = Reconciler { client: client.clone(), config };
+    task::spawn(supervise_hue_pipeline(
+        tx,
+        client,
+        reconciler,
+        pending_writes,
+        store_rx,
+        sse_config,
+        buffer_size,
+        status,
+    ));
 
     Ok(())
 }
 
 /// Owns the Hue SSE listener and event processor pair for the app's lifetime.
 /// If either task ends - gracefully, with an error, or by panicking - the other
-/// task is aborted and a fresh chanel and task pair is rebuilt.
+/// task is aborted and a fresh channel and task pair is rebuilt.
 async fn supervise_hue_pipeline(
     tx: Sender<Event>,
     client: Client,
+    reconciler: Reconciler,
     pending_writes: Arc<PendingWrites>,
     store_rx: WatchReceiver<StoreSnapshot>,
     sse_config: Config,
@@ -66,9 +80,15 @@ async fn supervise_hue_pipeline(
     status: SharedStatus,
 ) {
     loop {
-        let (sse_tx, sse_rx) = mpsc::channel::<HueEvent>(buffer_size);
+        let (sse_tx, sse_rx) = mpsc::channel::<HueMessage>(buffer_size);
 
-        let mut processor = task::spawn(run_processor(sse_rx, tx.clone(), pending_writes.clone(), store_rx.clone()));
+        let mut processor = task::spawn(run_processor(
+            sse_rx,
+            tx.clone(),
+            reconciler.clone(),
+            pending_writes.clone(),
+            store_rx.clone(),
+        ));
         let mut listener = {
             let cloned_client = client.clone();
             let cloned_sse_config = sse_config.clone();
@@ -109,12 +129,21 @@ async fn supervise_hue_pipeline(
 }
 
 async fn run_processor(
-    mut sse_rx: Receiver<HueEvent>,
+    mut sse_rx: Receiver<HueMessage>,
     tx: Sender<Event>,
+    reconciler: Reconciler,
     pending_writes: Arc<PendingWrites>,
     store_rx: WatchReceiver<StoreSnapshot>,
 ) {
-    while let Some(hue_event) = sse_rx.recv().await {
+    while let Some(message) = sse_rx.recv().await {
+        let hue_event = match message {
+            SseMessage::Connected => {
+                reconciler.reconcile(&tx).await;
+                continue;
+            }
+            SseMessage::Event(hue_event) => hue_event,
+        };
+
         if let Some(comment) = &hue_event.comment {
             info!("🔹 {}", comment);
         }
@@ -253,9 +282,34 @@ fn describe(result: Result<(), JoinError>) -> &'static str {
     }
 }
 
+/// The stream isn't resumed, so the events missed while disconnected are lost and each connection starts by
+/// reconciling the devices.
+/// Events of the new connection wait in the channel until then.
+#[derive(Clone)]
+struct Reconciler {
+    client: Client,
+    config: Arc<AppConfig>,
+}
+
+impl Reconciler {
+    async fn reconcile(&self, tx: &Sender<Event>) {
+        let devices = match discover(&self.client, &self.config).await {
+            Ok(discovery) => discovery.devices,
+            Err(e) => {
+                warn!("⚠️ Unable to reconcile Hue devices, changes missed while disconnected stay missed: {e}");
+                return;
+            }
+        };
+        if let Err(e) = tx.send(Event::DevicesReconciled { integration_id: ID, devices }).await {
+            warn!("⚠️ Unable to send the reconciled Hue devices: {e}");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app_config::AppConfigBuilder;
     use crate::domain::Device;
     use crate::domain::DispatchId;
     use crate::domain::property::CartesianCoordinate;
@@ -323,5 +377,74 @@ mod tests {
             light_initiated_by(&color_changed(0.3669, 0.3706), &PendingWrites::default(), &empty_store_rx),
             InitiatedBy::External
         );
+    }
+
+    const HUE_RESOURCES: [&str; 12] = [
+        "device",
+        "light",
+        "motion",
+        "light_level",
+        "temperature",
+        "button",
+        "contact",
+        "tamper",
+        "zigbee_connectivity",
+        "device_power",
+        "room",
+        "zone",
+    ];
+
+    /// Runs the processor for a single `Connected` and returns the events it sent to the store
+    async fn process_connected(hue_url: String) -> Vec<Event> {
+        let (sse_tx, sse_rx) = mpsc::channel(1);
+        let (tx, mut rx) = mpsc::channel(8);
+        let config = Arc::new(AppConfigBuilder::new().hue_url(hue_url).build());
+        let reconciler = Reconciler { client: Client::new(), config };
+        sse_tx.send(SseMessage::Connected).await.unwrap();
+        drop(sse_tx); // Ends the processor once it handled the message
+
+        run_processor(sse_rx, tx, reconciler, Arc::new(PendingWrites::default()), store_rx(device())).await;
+
+        let mut events = Vec::new();
+        while let Ok(event) = rx.try_recv() {
+            events.push(event);
+        }
+        events
+    }
+
+    #[tokio::test]
+    async fn processor_reconciles_the_devices_when_connected() {
+        let mut server = mockito::Server::new_async().await;
+        for resource in HUE_RESOURCES {
+            let file_name = match resource {
+                "device" => "hue_device_response.json".to_string(),
+                _ => format!("hue_{resource}_simplified_response.json"),
+            };
+            server
+                .mock("GET", format!("/clip/v2/resource/{resource}").as_str())
+                .with_status(200)
+                .with_header("content-type", "application/json")
+                .with_body(std::fs::read_to_string(format!("tests/resources/{file_name}")).unwrap())
+                .create_async()
+                .await;
+        }
+
+        let events = process_connected(server.url()).await;
+
+        let [Event::DevicesReconciled { integration_id, devices }] = events.as_slice() else {
+            panic!("expected only the reconciled devices, got {events:?}");
+        };
+        assert_eq!(*integration_id, ID);
+        assert!(!devices.is_empty(), "expected the discovered devices");
+    }
+
+    #[tokio::test]
+    async fn processor_sends_nothing_when_the_discovery_fails() {
+        let mut server = mockito::Server::new_async().await;
+        server.mock("GET", "/clip/v2/resource/device").with_status(500).create_async().await;
+
+        let events = process_connected(server.url()).await;
+
+        assert_eq!(events, vec![]);
     }
 }

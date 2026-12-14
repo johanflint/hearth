@@ -7,6 +7,10 @@ use std::collections::BTreeSet;
 #[derive(PartialEq, Debug)]
 pub enum Event {
     DiscoveredDevices(Vec<Device>),
+    DevicesReconciled {
+        integration_id: &'static str,
+        devices: Vec<Device>,
+    },
     BooleanPropertyChanged {
         device_id: String,
         property_id: PropertyLocator,

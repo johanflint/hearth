@@ -1,6 +1,12 @@
 use serde::de::DeserializeOwned;
 
 #[derive(Debug, PartialEq)]
+pub enum SseMessage<T> {
+    Connected,
+    Event(ServerSentEvent<T>),
+}
+
+#[derive(Debug, PartialEq)]
 pub struct ServerSentEvent<T> {
     pub id: Option<String>,
     pub event: Option<String>,

@@ -1,5 +1,5 @@
 use crate::metrics::{Metric, ResultOutcomeLabel};
-use crate::sse::server_sent_event::ServerSentEvent;
+use crate::sse::server_sent_event::{ServerSentEvent, SseMessage};
 use futures::StreamExt;
 use metrics::counter;
 use reqwest::{Client, Response};
@@ -22,13 +22,17 @@ pub struct Config {
     pub retry_max_delay: Duration,
     pub stale_connection_timeout_ms: Duration,
     pub send_timeout_ms: Duration,
+    /// Sends `Last-Event-ID` on reconnect so the server replays the missed events. Leave it off when the integration
+    /// reconciles on `Connected`, as the replayed events are older than that snapshot.
+    pub resume: bool,
 }
 
-/// Listens to the SSE stream and reconnects with backoff when it drops.
-/// `on_connection_change` is called with `true` once connected and with `false` when the connection is lost or fails.
+/// Listens to the SSE stream and reconnects with backoff when it drops. Sends `Connected` before the events of each
+/// connection. `on_connection_change` is called with `true` once connected and with `false` when the connection is
+/// lost or fails.
 #[instrument(skip_all)]
 pub async fn listen<T>(
-    tx: Sender<ServerSentEvent<T>>,
+    tx: Sender<SseMessage<T>>,
     client: &Client,
     config: &Config,
     on_connection_change: impl Fn(bool) + Send + Sync,
@@ -43,7 +47,7 @@ where
         // A new strategy per connection, so only consecutive failures back off. Skips the first delay as the sequence
         // starts with it twice
         let strategy = FibonacciBackoff::from_millis(config.retry_ms).max_delay(config.retry_max_delay).skip(1);
-        let id = last_event_id.as_deref();
+        let id = if config.resume { last_event_id.as_deref() } else { None };
         let response = Retry::start(strategy, || async move {
             connect_sse_stream(client, config, id).await.inspect_err(|e| {
                 on_connection_change(false);
@@ -83,13 +87,14 @@ async fn connect_sse_stream(
 /// Reads events until the connection drops, which always ends with an error
 async fn read_events<T>(
     response: Response,
-    tx: &Sender<ServerSentEvent<T>>,
+    tx: &Sender<SseMessage<T>>,
     config: &Config,
     last_event_id: &mut Option<String>,
 ) -> Result<Infallible, Box<dyn Error + Send + Sync>>
 where
     T: DeserializeOwned + Debug + 'static,
 {
+    forward_message(tx, SseMessage::Connected, config).await?;
     let mut stream = response.bytes_stream();
     let mut buffer: Vec<u8> = Vec::new();
 
@@ -122,24 +127,10 @@ where
                     };
 
                     let event_id = event.id.clone();
-                    match tx.send_timeout(event, config.send_timeout_ms).await {
-                        Ok(()) => {
-                            // Track last event id for resume support
-                            if event_id.is_some() {
-                                *last_event_id = event_id;
-                            }
-                        }
-                        Err(SendTimeoutError::Timeout(_)) => {
-                            warn!(
-                                "⏳ SSE listener stalled for {}ms while forwarding event. Reconnecting...",
-                                config.send_timeout_ms.as_millis()
-                            );
-                            return Err("SSE listener stalled".into());
-                        }
-                        Err(SendTimeoutError::Closed(_)) => {
-                            error!("❌ SSE forwarding channel closed. Reconnecting...");
-                            return Err("SSE forwarding channel closed".into());
-                        }
+                    forward_message(tx, SseMessage::Event(event), config).await?;
+                    // Track last event id for resume support
+                    if event_id.is_some() {
+                        *last_event_id = event_id;
                     }
                 }
             }
@@ -155,6 +146,27 @@ where
                 warn!("⏳ No data for {} seconds. Reconnecting...", config.stale_connection_timeout_ms.as_secs());
                 return Err("Timeout".into());
             }
+        }
+    }
+}
+
+async fn forward_message<T>(
+    tx: &Sender<SseMessage<T>>,
+    message: SseMessage<T>,
+    config: &Config,
+) -> Result<(), Box<dyn Error + Send + Sync>> {
+    match tx.send_timeout(message, config.send_timeout_ms).await {
+        Ok(()) => Ok(()),
+        Err(SendTimeoutError::Timeout(_)) => {
+            warn!(
+                "⏳ SSE listener stalled for {}ms while forwarding. Reconnecting...",
+                config.send_timeout_ms.as_millis()
+            );
+            Err("SSE listener stalled".into())
+        }
+        Err(SendTimeoutError::Closed(_)) => {
+            error!("❌ SSE forwarding channel closed. Reconnecting...");
+            Err("SSE forwarding channel closed".into())
         }
     }
 }
@@ -192,21 +204,24 @@ mod tests {
             retry_max_delay: Duration::from_millis(10),
             stale_connection_timeout_ms: Duration::from_secs(5),
             send_timeout_ms: Duration::from_secs(1),
+            resume: true,
         }
     }
 
-    /// Spawns `listen` and returns the connection changes it reports, in order. It retries forever, so abort it.
-    fn spawn_listen(config: Config) -> (JoinHandle<()>, mpsc::UnboundedReceiver<bool>) {
-        let (event_tx, event_rx) = mpsc::channel::<ServerSentEvent<Value>>(8);
+    /// Spawns `listen` and returns the messages it sends and the connection changes it reports, in order. It retries
+    /// forever, so abort it.
+    fn spawn_listen(
+        config: Config,
+    ) -> (JoinHandle<()>, mpsc::Receiver<SseMessage<Value>>, mpsc::UnboundedReceiver<bool>) {
+        let (message_tx, message_rx) = mpsc::channel(8);
         let (change_tx, change_rx) = mpsc::unbounded_channel();
         let handle = tokio::spawn(async move {
-            let _event_rx = event_rx; // Keeps the channel open
-            let _ = listen(event_tx, &Client::new(), &config, move |connected| {
+            let _ = listen(message_tx, &Client::new(), &config, move |connected| {
                 let _ = change_tx.send(connected);
             })
             .await;
         });
-        (handle, change_rx)
+        (handle, message_rx, change_rx)
     }
 
     /// Serves the responses in order, one per connection. Returns the url and when and what was requested.
@@ -227,8 +242,8 @@ mod tests {
         (url, request_rx)
     }
 
-    async fn next<T>(rx: &mut mpsc::UnboundedReceiver<T>) -> T {
-        timeout(Duration::from_secs(5), rx.recv()).await.expect("timed out").expect("channel closed")
+    async fn next<T>(recv: impl Future<Output = Option<T>>) -> T {
+        timeout(Duration::from_secs(5), recv).await.expect("timed out").expect("channel closed")
     }
 
     #[tokio::test]
@@ -241,10 +256,36 @@ mod tests {
             .with_body("id: 1\ndata: []\n\n")
             .create_async()
             .await;
-        let (handle, mut changes) = spawn_listen(config(server.url()));
+        let (handle, _messages, mut changes) = spawn_listen(config(server.url()));
 
-        assert!(next(&mut changes).await);
-        assert!(!next(&mut changes).await);
+        assert!(next(changes.recv()).await);
+        assert!(!next(changes.recv()).await);
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn listen_sends_connected_before_the_events() {
+        let mut server = mockito::Server::new_async().await;
+        server
+            .mock("GET", "/eventstream/clip/v2")
+            .with_status(200)
+            .with_header("content-type", "text/event-stream")
+            .with_body("id: 1\ndata: []\n\n")
+            .create_async()
+            .await;
+        let (handle, mut messages, _changes) = spawn_listen(config(server.url()));
+
+        assert_eq!(next(messages.recv()).await, SseMessage::Connected);
+        assert_eq!(
+            next(messages.recv()).await,
+            SseMessage::Event(ServerSentEvent {
+                id: Some("1".to_string()),
+                event: None,
+                retry: None,
+                comment: None,
+                data: Some(Value::Array(vec![])),
+            })
+        );
         handle.abort();
     }
 
@@ -252,10 +293,11 @@ mod tests {
     async fn listen_keeps_reporting_disconnected_when_the_server_responds_with_an_error() {
         let mut server = mockito::Server::new_async().await;
         server.mock("GET", "/eventstream/clip/v2").with_status(500).expect_at_least(2).create_async().await;
-        let (handle, mut changes) = spawn_listen(config(server.url()));
+        let (handle, mut messages, mut changes) = spawn_listen(config(server.url()));
 
-        assert!(!next(&mut changes).await);
-        assert!(!next(&mut changes).await);
+        assert!(!next(changes.recv()).await);
+        assert!(!next(changes.recv()).await);
+        assert!(messages.try_recv().is_err(), "should not send connected without a connection");
         handle.abort();
     }
 
@@ -264,12 +306,12 @@ mod tests {
         let responses =
             vec![SERVER_ERROR, SERVER_ERROR, SERVER_ERROR, SERVER_ERROR, ONE_EVENT, SERVER_ERROR, SERVER_ERROR];
         let (url, mut requests) = serve(responses).await;
-        let (handle, _changes) =
+        let (handle, _messages, _changes) =
             spawn_listen(Config { retry_ms: 50, retry_max_delay: Duration::from_secs(1), ..config(url) });
 
         let mut requested_at = Vec::new();
         for _ in 0..7 {
-            requested_at.push(next(&mut requests).await.0);
+            requested_at.push(next(requests.recv()).await.0);
         }
         handle.abort();
 
@@ -285,10 +327,10 @@ mod tests {
     #[tokio::test]
     async fn listen_waits_before_reconnecting_when_the_stream_drops() {
         let (url, mut requests) = serve(vec![ONE_EVENT, SERVER_ERROR]).await;
-        let (handle, _changes) = spawn_listen(Config { retry_ms: 50, ..config(url) });
+        let (handle, _messages, _changes) = spawn_listen(Config { retry_ms: 50, ..config(url) });
 
-        let (connected_at, _) = next(&mut requests).await;
-        let (reconnected_at, _) = next(&mut requests).await;
+        let (connected_at, _) = next(requests.recv()).await;
+        let (reconnected_at, _) = next(requests.recv()).await;
         handle.abort();
 
         assert!(reconnected_at - connected_at >= Duration::from_millis(50));
@@ -297,13 +339,25 @@ mod tests {
     #[tokio::test]
     async fn listen_resumes_from_the_last_event_id_after_a_reconnect() {
         let (url, mut requests) = serve(vec![ONE_EVENT, SERVER_ERROR]).await;
-        let (handle, _changes) = spawn_listen(config(url));
+        let (handle, _messages, _changes) = spawn_listen(config(url));
 
-        let (_, first_request) = next(&mut requests).await;
-        let (_, second_request) = next(&mut requests).await;
+        let (_, first_request) = next(requests.recv()).await;
+        let (_, second_request) = next(requests.recv()).await;
         handle.abort();
 
         assert!(!first_request.contains("last-event-id"));
         assert!(second_request.contains("last-event-id: 1\r\n"));
+    }
+
+    #[tokio::test]
+    async fn listen_starts_over_after_a_reconnect_without_resume() {
+        let (url, mut requests) = serve(vec![ONE_EVENT, SERVER_ERROR]).await;
+        let (handle, _messages, _changes) = spawn_listen(Config { resume: false, ..config(url) });
+
+        next(requests.recv()).await;
+        let (_, second_request) = next(requests.recv()).await;
+        handle.abort();
+
+        assert!(!second_request.contains("last-event-id"));
     }
 }

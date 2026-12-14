@@ -56,7 +56,7 @@ impl Integration for HueIntegration {
             self.store_rx.clone(),
             self.status.clone(),
             &self.client,
-            &self.config,
+            self.config.clone(),
         )
         .await
     }

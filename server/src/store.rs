@@ -6,6 +6,7 @@ use crate::event_log;
 use crate::event_log::{EventLogMessage, EventLogSender};
 use crate::metrics::{Metric, ResultOutcomeLabel};
 use crate::property_changed_reducer::reduce_property_changed_event;
+use crate::reconciliation::reconcile_devices;
 use chrono::Utc;
 use metrics::{counter, gauge};
 use std::collections::HashMap;
@@ -112,7 +113,8 @@ impl Store {
     #[instrument(skip(self))]
     pub async fn listen(&mut self) {
         while let Some(event) = self.rx.recv().await {
-            let devices_discovered = matches!(event, Event::DiscoveredDevices(_));
+            // Clients refetch all devices, as these events can change, add and remove many at once
+            let devices_discovered = matches!(event, Event::DiscoveredDevices(_) | Event::DevicesReconciled { .. });
             // The previous snapshot still holds the devices as they were before this event
             let previous_devices = Arc::clone(&self.notifier_rx.borrow().devices);
             let changed = self.apply_event(event);
@@ -160,6 +162,16 @@ impl Store {
 
                 counter!(Metric::StoreDeviceDiscoveries.name()).increment(num_devices as u64);
                 gauge!(Metric::StoreDeviceCount.name()).set(self.devices.len() as f64);
+                None
+            }
+            Event::DevicesReconciled { integration_id, devices } => {
+                let num_devices = devices.len();
+                debug!("🔵 Reconciling {num_devices} device(s) of integration '{integration_id}'...");
+                self.devices = reconcile_devices(integration_id, &self.devices, devices, Utc::now());
+                info!("🔵 Reconciling {num_devices} device(s) of integration '{integration_id}'... OK");
+
+                gauge!(Metric::StoreDeviceCount.name()).set(self.devices.len() as f64);
+                // Reconciled changes happened while disconnected, so no reactive flows run for them
                 None
             }
             Event::BooleanPropertyChanged { device_id, property_id, value, initiated_by, at, device_reached } => {
@@ -1743,6 +1755,19 @@ mod tests {
 
         process(&tx, &mut reactive_rx, discovered_device(false)).await;
 
+        assert!(matches!(updates_rx.try_recv(), Ok(DeviceUpdate::DevicesDiscovered)));
+    }
+
+    #[tokio::test]
+    async fn reconciled_devices_are_sent_to_clients_without_a_property_change() {
+        let (tx, mut reactive_rx, mut updates_rx) = start_store_with_client();
+        let device = Device { controller_id: Some("hue"), ..DeviceBuilder::new("device").build() };
+
+        tx.send(Event::DevicesReconciled { integration_id: "hue", devices: vec![device] }).await.unwrap();
+
+        let update = reactive_rx.recv().await.expect("expected a reactive update");
+        assert!(update.snapshot.devices.contains_key("device"));
+        assert_eq!(update.changed, None, "reconciled changes must not run reactive flows");
         assert!(matches!(updates_rx.try_recv(), Ok(DeviceUpdate::DevicesDiscovered)));
     }
 
