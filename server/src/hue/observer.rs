@@ -52,16 +52,8 @@ pub async fn observe(
     let buffer_size = config.core().store_buffer_size();
     let client = client.clone();
     let reconciler = Reconciler { client: client.clone(), config };
-    task::spawn(supervise_hue_pipeline(
-        tx,
-        client,
-        reconciler,
-        pending_writes,
-        store_rx,
-        sse_config,
-        buffer_size,
-        status,
-    ));
+    let event_processor = EventProcessor { tx, reconciler, pending_writes, store_rx };
+    task::spawn(supervise_hue_pipeline(event_processor, client, sse_config, buffer_size, status));
 
     Ok(())
 }
@@ -70,11 +62,8 @@ pub async fn observe(
 /// If either task ends - gracefully, with an error, or by panicking - the other
 /// task is aborted and a fresh channel and task pair is rebuilt.
 async fn supervise_hue_pipeline(
-    tx: Sender<Event>,
+    event_processor: EventProcessor,
     client: Client,
-    reconciler: Reconciler,
-    pending_writes: Arc<PendingWrites>,
-    store_rx: WatchReceiver<StoreSnapshot>,
     sse_config: Config,
     buffer_size: usize,
     status: SharedStatus,
@@ -82,13 +71,7 @@ async fn supervise_hue_pipeline(
     loop {
         let (sse_tx, sse_rx) = mpsc::channel::<HueMessage>(buffer_size);
 
-        let mut processor = task::spawn(run_processor(
-            sse_rx,
-            tx.clone(),
-            reconciler.clone(),
-            pending_writes.clone(),
-            store_rx.clone(),
-        ));
+        let mut processor = task::spawn(event_processor.clone().run(sse_rx));
         let mut listener = {
             let cloned_client = client.clone();
             let cloned_sse_config = sse_config.clone();
@@ -128,31 +111,42 @@ async fn supervise_hue_pipeline(
     }
 }
 
-async fn run_processor(
-    mut sse_rx: Receiver<HueMessage>,
+/// Turns the Hue SSE messages into store events. Cloned for every pipeline rebuild.
+#[derive(Clone)]
+struct EventProcessor {
     tx: Sender<Event>,
     reconciler: Reconciler,
     pending_writes: Arc<PendingWrites>,
     store_rx: WatchReceiver<StoreSnapshot>,
-) {
-    while let Some(message) = sse_rx.recv().await {
-        let hue_event = match message {
-            SseMessage::Connected => {
-                reconciler.reconcile(&tx).await;
-                continue;
-            }
-            SseMessage::Event(hue_event) => hue_event,
-        };
+}
 
-        if let Some(comment) = &hue_event.comment {
-            info!("🔹 {}", comment);
-        }
-        if let Some(data) = hue_event.data {
-            for payload in data {
-                let data_type = payload.r#type;
-                for property in payload.data {
-                    handle_changed_property(tx.clone(), property, data_type.clone(), pending_writes.clone(), &store_rx)
+impl EventProcessor {
+    async fn run(self, mut sse_rx: Receiver<HueMessage>) {
+        while let Some(message) = sse_rx.recv().await {
+            let hue_event = match message {
+                SseMessage::Connected => {
+                    self.reconciler.reconcile(&self.tx).await;
+                    continue;
+                }
+                SseMessage::Event(hue_event) => hue_event,
+            };
+
+            if let Some(comment) = &hue_event.comment {
+                info!("🔹 {}", comment);
+            }
+            if let Some(data) = hue_event.data {
+                for payload in data {
+                    let data_type = payload.r#type;
+                    for property in payload.data {
+                        handle_changed_property(
+                            self.tx.clone(),
+                            property,
+                            data_type.clone(),
+                            self.pending_writes.clone(),
+                            &self.store_rx,
+                        )
                         .await;
+                    }
                 }
             }
         }
@@ -399,11 +393,16 @@ mod tests {
         let (sse_tx, sse_rx) = mpsc::channel(1);
         let (tx, mut rx) = mpsc::channel(8);
         let config = Arc::new(AppConfigBuilder::new().hue_url(hue_url).build());
-        let reconciler = Reconciler { client: Client::new(), config };
+        let event_processor = EventProcessor {
+            tx,
+            reconciler: Reconciler { client: Client::new(), config },
+            pending_writes: Arc::new(PendingWrites::default()),
+            store_rx: store_rx(device()),
+        };
         sse_tx.send(SseMessage::Connected).await.unwrap();
         drop(sse_tx); // Ends the processor once it handled the message
 
-        run_processor(sse_rx, tx, reconciler, Arc::new(PendingWrites::default()), store_rx(device())).await;
+        event_processor.run(sse_rx).await;
 
         let mut events = Vec::new();
         while let Ok(event) = rx.try_recv() {
