@@ -1,4 +1,5 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:go_router/go_router.dart';
 import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/group.dart';
 import 'package:hearth_app/features/devices/device_filter.dart';
@@ -304,7 +305,12 @@ class _DeviceCard extends StatelessWidget {
       children: [
         for (final (index, device) in devices.indexed) ...[
           if (index > 0) const Divider(height: 1, indent: Spacing.lg, endIndent: Spacing.lg),
-          DeviceTile(device, now: now, key: Key(device.id)),
+          DeviceTile(
+            device,
+            now: now,
+            key: Key(device.id),
+            onTap: () => context.go('/devices/${Uri.encodeComponent(device.id)}'),
+          ),
         ],
       ],
     ),

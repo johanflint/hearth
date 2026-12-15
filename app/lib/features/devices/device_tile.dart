@@ -8,10 +8,11 @@ import 'package:hearth_app/theme/hearth_colors.dart';
 import 'package:material_ui/material_ui.dart';
 
 class DeviceTile extends StatelessWidget {
-  const DeviceTile(this.device, {required this.now, super.key});
+  const DeviceTile(this.device, {required this.now, this.onTap, super.key});
 
   final Device device;
   final DateTime now;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -28,6 +29,7 @@ class DeviceTile extends StatelessWidget {
       trailing: switch (model.trailing) {
         NoTrailing() => const SizedBox.shrink(),
       },
+      onTap: onTap,
     );
   }
 }
