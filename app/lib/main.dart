@@ -2,11 +2,11 @@ import 'dart:developer' as developer;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:go_router/go_router.dart';
 import 'package:hearth_app/core/device_repository.dart';
 import 'package:hearth_app/core/group_repository.dart';
 import 'package:hearth_app/core/hearth_client.dart';
-import 'package:hearth_app/features/devices/devices_bloc.dart';
-import 'package:hearth_app/features/devices/devices_page.dart';
+import 'package:hearth_app/router.dart';
 import 'package:hearth_app/theme/hearth_theme.dart';
 import 'package:logging/logging.dart';
 import 'package:material_ui/material_ui.dart';
@@ -29,31 +29,39 @@ void main() {
     token: const String.fromEnvironment('HEARTH_TOKEN'),
   );
 
-  runApp(App(deviceRepository: DeviceRepository(client), groupRepository: GroupRepository(client)));
+  runApp(
+    App(
+      deviceRepository: DeviceRepository(client),
+      groupRepository: GroupRepository(client),
+      router: createRouter(),
+    ),
+  );
 }
 
 class App extends StatelessWidget {
-  const App({super.key, required this.deviceRepository, required this.groupRepository});
+  const App({
+    super.key,
+    required this.deviceRepository,
+    required this.groupRepository,
+    required this.router,
+  });
 
   final DeviceRepository deviceRepository;
   final GroupRepository groupRepository;
+  final GoRouter router;
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Hearth',
-      theme: hearthTheme(Brightness.light),
-      darkTheme: hearthTheme(Brightness.dark),
-      home: MultiRepositoryProvider(
-        providers: [
-          RepositoryProvider.value(value: deviceRepository),
-          RepositoryProvider.value(value: groupRepository),
-        ],
-        child: BlocProvider(
-          create: (context) =>
-              DevicesBloc(context.read(), context.read())..add(const DevicesStarted()),
-          child: const DevicesPage(),
-        ),
+    return MultiRepositoryProvider(
+      providers: [
+        RepositoryProvider.value(value: deviceRepository),
+        RepositoryProvider.value(value: groupRepository),
+      ],
+      child: MaterialApp.router(
+        title: 'Hearth',
+        theme: hearthTheme(Brightness.light),
+        darkTheme: hearthTheme(Brightness.dark),
+        routerConfig: router,
       ),
     );
   }
