@@ -2,6 +2,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/features/devices/devices_bloc.dart';
+import 'package:hearth_app/features/devices/empty_state.dart';
 import 'package:hearth_app/theme/dimensions.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -53,33 +54,18 @@ class _NotFound extends StatelessWidget {
   const _NotFound();
 
   @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-
-    return Center(
-      child: Padding(
-        padding: Spacing.page,
-        child: Column(
-          mainAxisSize: .min,
-          spacing: Spacing.sm,
-          children: [
-            Icon(Icons.search_off, size: 40, color: scheme.onSurfaceVariant),
-            Text('Device not found', style: theme.textTheme.titleMedium),
-            Text(
-              'It may have been removed, or the link is wrong.',
-              textAlign: .center,
-              style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
-            ),
-            TextButton(
-              onPressed: () => context.go('/devices'),
-              child: const Text('Back to devices'),
-            ),
-          ],
-        ),
+  Widget build(BuildContext context) => SingleChildScrollView(
+    padding: Spacing.page,
+    child: EmptyState(
+      icon: Icons.search_off,
+      title: 'Device not found',
+      message: 'It may have been removed, or the link is wrong.',
+      action: TextButton(
+        onPressed: () => context.go('/devices'),
+        child: const Text('Back to devices'),
       ),
-    );
-  }
+    ),
+  );
 }
 
 class _Loading extends StatelessWidget {
