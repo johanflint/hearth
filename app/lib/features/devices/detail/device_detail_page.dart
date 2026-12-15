@@ -4,6 +4,7 @@ import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/group.dart';
 import 'package:hearth_app/domain/property_key.dart';
 import 'package:hearth_app/features/devices/connectivity_dot.dart';
+import 'package:hearth_app/features/devices/detail/light_overview.dart';
 import 'package:hearth_app/features/devices/devices_bloc.dart';
 import 'package:hearth_app/features/devices/empty_state.dart';
 import 'package:hearth_app/features/devices/status_line.dart';
@@ -42,7 +43,14 @@ class DeviceDetailPage extends StatelessWidget {
               null => const _Loading(),
               final device => SingleChildScrollView(
                 padding: Spacing.page,
-                child: _Header(device: device, group: group),
+                child: Column(
+                  crossAxisAlignment: .stretch,
+                  spacing: Spacing.xl,
+                  children: [
+                    _Header(device: device, group: group),
+                    if (device.type == .light) LightOverview(device: device),
+                  ],
+                ),
               ),
             },
           ),

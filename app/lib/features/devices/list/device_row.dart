@@ -1,3 +1,4 @@
+import 'package:hearth_app/features/devices/icon_tile.dart';
 import 'package:hearth_app/theme/dimensions.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -24,7 +25,6 @@ class DeviceRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final foreground = lit ? color : theme.colorScheme.onSurfaceVariant;
 
     return MergeSemantics(
       child: InkWell(
@@ -34,15 +34,7 @@ class DeviceRow extends StatelessWidget {
           child: Row(
             spacing: Spacing.md,
             children: [
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  color: lit
-                      ? color.withValues(alpha: 0.2)
-                      : theme.colorScheme.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(Radii.control),
-                ),
-                child: SizedBox.square(dimension: 44, child: Icon(icon, color: foreground)),
-              ),
+              IconTile(icon: icon, color: color, lit: lit),
               Expanded(
                 child: Column(
                   crossAxisAlignment: .start,

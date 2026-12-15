@@ -1,13 +1,11 @@
-import 'dart:math' as math;
-
 import 'package:collection/collection.dart';
 import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/property.dart';
 import 'package:hearth_app/domain/property_key.dart';
 import 'package:hearth_app/features/devices/connectivity_dot.dart';
-import 'package:hearth_app/features/devices/list/date_time_extension.dart';
-import 'package:hearth_app/features/devices/list/light_color.dart';
-import 'package:hearth_app/features/devices/list/unit_extension.dart';
+import 'package:hearth_app/features/devices/date_time_extension.dart';
+import 'package:hearth_app/features/devices/light_color.dart';
+import 'package:hearth_app/features/devices/property_extension.dart';
 import 'package:material_ui/material_ui.dart';
 
 @immutable
@@ -63,7 +61,7 @@ DeviceRowModel _light(Device device) {
   final lampColor = showsColor ? xyToColor(color.x, color.y, gamut: color.gamut) : null;
 
   final brightness = switch (device.property(PropertyKeys.brightness)) {
-    NumberProperty(:final value?, :final unit) => '${math.max(1, value.round())}${unit.toLabel()}',
+    NumberProperty() && final brightness => brightness.format(atLeast: 1),
     _ => null,
   };
   final label = _lightLabel(lampColor, kelvin);

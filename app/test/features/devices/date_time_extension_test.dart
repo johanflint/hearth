@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hearth_app/features/devices/list/date_time_extension.dart';
+import 'package:hearth_app/features/devices/date_time_extension.dart';
 
 void main() {
   group('DateTime.timeAgo', () {

@@ -1,8 +1,8 @@
 import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/features/devices/connectivity_dot.dart';
+import 'package:hearth_app/features/devices/light_color.dart';
 import 'package:hearth_app/features/devices/list/device_row.dart';
 import 'package:hearth_app/features/devices/list/device_row_model.dart';
-import 'package:hearth_app/features/devices/list/light_color.dart';
 import 'package:hearth_app/features/devices/status_line.dart';
 import 'package:material_ui/material_ui.dart';
 
