@@ -4,6 +4,7 @@ import 'package:collection/collection.dart';
 import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/property.dart';
 import 'package:hearth_app/domain/property_key.dart';
+import 'package:hearth_app/features/devices/connectivity_dot.dart';
 import 'package:hearth_app/features/devices/list/date_time_extension.dart';
 import 'package:hearth_app/features/devices/list/light_color.dart';
 import 'package:hearth_app/features/devices/list/unit_extension.dart';
@@ -212,8 +213,7 @@ DeviceRowModel _unknown(Device device) => DeviceRowModel(
 String? _warning(Device device) => _connectivityWarning(device) ?? _batteryWarning(device);
 
 String? _connectivityWarning(Device device) => switch (device.connectivity) {
-  .disconnected => 'Unreachable',
-  .issues => 'Connection issues',
+  .disconnected || .issues => device.connectivity.label,
   _ => null,
 };
 

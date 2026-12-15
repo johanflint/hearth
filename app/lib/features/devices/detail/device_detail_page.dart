@@ -1,8 +1,12 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hearth_app/domain/device.dart';
+import 'package:hearth_app/domain/group.dart';
+import 'package:hearth_app/domain/property_key.dart';
+import 'package:hearth_app/features/devices/connectivity_dot.dart';
 import 'package:hearth_app/features/devices/devices_bloc.dart';
 import 'package:hearth_app/features/devices/empty_state.dart';
+import 'package:hearth_app/features/devices/status_line.dart';
 import 'package:hearth_app/theme/dimensions.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -13,18 +17,16 @@ class DeviceDetailPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
-    return BlocSelector<DevicesBloc, DevicesState, (ConnectionStatus, Device?)>(
-      selector: (state) => (state.status, state.devices[deviceId]),
+    return BlocSelector<DevicesBloc, DevicesState, (ConnectionStatus, Device?, Group?)>(
+      selector: (state) => (state.status, state.devices[deviceId], state.deviceGroup(deviceId)),
       builder: (context, selected) {
-        final (status, device) = selected;
+        final (status, device, group) = selected;
 
         return Scaffold(
           appBar: AppBar(
             automaticallyImplyLeading: false,
-            leadingWidth: MediaQuery.textScalerOf(context)
-                .scale(112), // the default 56 is too narrow for the label
+            // the default 56 is too narrow for the label
+            leadingWidth: MediaQuery.textScalerOf(context).scale(112),
             leading: Align(
               alignment: .centerLeft,
               child: TextButton.icon(
@@ -40,12 +42,52 @@ class DeviceDetailPage extends StatelessWidget {
               null => const _Loading(),
               final device => SingleChildScrollView(
                 padding: Spacing.page,
-                child: Text(device.name, style: theme.textTheme.headlineLarge),
+                child: _Header(device: device, group: group),
               ),
             },
           ),
         );
       },
+    );
+  }
+}
+
+class _Header extends StatelessWidget {
+  const _Header({required this.device, this.group});
+
+  final Device device;
+  final Group? group;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+
+    return Column(
+      crossAxisAlignment: .start,
+      spacing: Spacing.xs,
+      children: [
+        Semantics(header: true, child: Text(device.name, style: theme.textTheme.headlineLarge)),
+        Row(
+          spacing: Spacing.md,
+          children: [
+            if (group case final group?)
+              Flexible(
+                child: Text(
+                  group.name,
+                  maxLines: 1,
+                  overflow: .ellipsis,
+                  style: theme.textTheme.bodyLarge?.copyWith(color: scheme.onSurfaceVariant),
+                ),
+              ),
+            StatusLine(
+              device.connectivity.label,
+              status: ConnectivityDot(device.connectivity),
+              style: theme.textTheme.bodyLarge,
+            ),
+          ],
+        ),
+      ],
     );
   }
 }
