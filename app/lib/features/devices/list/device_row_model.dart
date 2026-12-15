@@ -4,9 +4,9 @@ import 'package:collection/collection.dart';
 import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/property.dart';
 import 'package:hearth_app/domain/property_key.dart';
-import 'package:hearth_app/features/devices/date_time_extension.dart';
-import 'package:hearth_app/features/devices/light_color.dart';
-import 'package:hearth_app/features/devices/unit_extension.dart';
+import 'package:hearth_app/features/devices/list/date_time_extension.dart';
+import 'package:hearth_app/features/devices/list/light_color.dart';
+import 'package:hearth_app/features/devices/list/unit_extension.dart';
 import 'package:material_ui/material_ui.dart';
 
 @immutable

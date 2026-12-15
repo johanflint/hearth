@@ -7,7 +7,7 @@ import 'package:hearth_app/core/device_repository.dart';
 import 'package:hearth_app/core/group_repository.dart';
 import 'package:hearth_app/core/hearth_client.dart';
 import 'package:hearth_app/features/devices/devices_bloc.dart';
-import 'package:hearth_app/features/devices/devices_page.dart';
+import 'package:hearth_app/features/devices/list/devices_page.dart';
 import 'package:hearth_app/theme/hearth_theme.dart';
 import 'package:hearth_app/widgets/section.dart';
 import 'package:http/http.dart' as http;

@@ -1,7 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hearth_app/domain/property.dart';
-import 'package:hearth_app/features/devices/light_color.dart';
+import 'package:hearth_app/features/devices/list/light_color.dart';
 
 // Colours are stored as 8-bit channels, so HSL values don't survive the round trip exactly
 const _tolerance = 0.01;

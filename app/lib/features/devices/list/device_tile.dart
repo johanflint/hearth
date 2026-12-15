@@ -1,9 +1,9 @@
 import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/property_key.dart';
-import 'package:hearth_app/features/devices/device_row.dart';
-import 'package:hearth_app/features/devices/device_row_model.dart';
-import 'package:hearth_app/features/devices/light_color.dart';
-import 'package:hearth_app/features/devices/status_line.dart';
+import 'package:hearth_app/features/devices/list/device_row.dart';
+import 'package:hearth_app/features/devices/list/device_row_model.dart';
+import 'package:hearth_app/features/devices/list/light_color.dart';
+import 'package:hearth_app/features/devices/list/status_line.dart';
 import 'package:hearth_app/theme/hearth_colors.dart';
 import 'package:material_ui/material_ui.dart';
 

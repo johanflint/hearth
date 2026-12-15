@@ -2,7 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/property.dart';
 import 'package:hearth_app/domain/property_key.dart';
-import 'package:hearth_app/features/devices/device_row_model.dart';
+import 'package:hearth_app/features/devices/list/device_row_model.dart';
 import 'package:material_ui/material_ui.dart' hide ColorProperty;
 
 // Points on and off the black body curve

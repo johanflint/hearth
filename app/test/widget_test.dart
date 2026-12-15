@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hearth_app/core/device_repository.dart';
 import 'package:hearth_app/core/group_repository.dart';
 import 'package:hearth_app/core/hearth_client.dart';
-import 'package:hearth_app/features/devices/devices_page.dart';
+import 'package:hearth_app/features/devices/list/devices_page.dart';
 import 'package:hearth_app/main.dart';
 import 'package:hearth_app/router.dart';
 import 'package:hearth_app/widgets/section.dart';
