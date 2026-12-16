@@ -7,6 +7,7 @@ import 'package:hearth_app/features/devices/connectivity_dot.dart';
 import 'package:hearth_app/features/devices/detail/contact_sensor_overview.dart';
 import 'package:hearth_app/features/devices/detail/light_overview.dart';
 import 'package:hearth_app/features/devices/detail/motion_sensor_overview.dart';
+import 'package:hearth_app/features/devices/detail/remote_overview.dart';
 import 'package:hearth_app/features/devices/devices_bloc.dart';
 import 'package:hearth_app/features/devices/empty_state.dart';
 import 'package:hearth_app/features/devices/status_line.dart';
@@ -53,6 +54,7 @@ class DeviceDetailPage extends StatelessWidget {
                     if (device.type == .light) LightOverview(device: device),
                     if (device.type == .motionSensor) MotionSensorOverview(device: device),
                     if (device.type == .contactSensor) ContactSensorOverview(device: device),
+                    if (device.type == .remote) RemoteOverview(device: device),
                   ],
                 ),
               ),
