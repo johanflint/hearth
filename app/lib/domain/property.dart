@@ -2,11 +2,13 @@ import 'package:flutter/foundation.dart';
 
 @immutable
 sealed class Property {
-  const Property({required this.name, required this.type, required this.readonly});
+  const Property({required this.name, required this.type, required this.readonly, this.changedAt});
 
   final String name;
   final PropertyType type;
   final bool readonly;
+
+  final DateTime? changedAt;
 }
 
 enum PropertyType {
@@ -40,6 +42,7 @@ final class BooleanProperty extends Property {
     required super.name,
     required super.type,
     required super.readonly,
+    super.changedAt,
     required this.value,
   });
 
@@ -51,6 +54,7 @@ final class ColorProperty extends Property {
     required super.name,
     required super.type,
     required super.readonly,
+    super.changedAt,
     required this.x,
     required this.y,
     this.gamut,
@@ -78,6 +82,7 @@ final class DateTimeProperty extends Property {
     required super.name,
     required super.type,
     required super.readonly,
+    super.changedAt,
     required this.value,
   });
 
@@ -89,6 +94,7 @@ final class EnumValueProperty extends Property {
     required super.name,
     required super.type,
     required super.readonly,
+    super.changedAt,
     required this.value,
     required this.allowedValues,
   });
@@ -102,6 +108,7 @@ final class NumberProperty extends Property {
     required super.name,
     required super.type,
     required super.readonly,
+    super.changedAt,
     required this.unit,
     required this.value,
     this.minimum,

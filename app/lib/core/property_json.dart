@@ -4,25 +4,35 @@ Property propertyFromJson(Map<String, Object?> json) {
   final name = json['name']! as String;
   final type = _propertyType(json['propertyType']);
   final readonly = json['readonly']! as bool;
+  final changedAt = DateTime.tryParse(json['changedAt'] as String? ?? '');
 
   return switch (json['kind']) {
     'boolean' => BooleanProperty(
       name: name,
       type: type,
       readonly: readonly,
+      changedAt: changedAt,
       value: json['value']! as bool,
     ),
-    'color' => _colorProperty(json, name: name, type: type, readonly: readonly),
+    'color' => _colorProperty(
+      json,
+      name: name,
+      type: type,
+      readonly: readonly,
+      changedAt: changedAt,
+    ),
     'dateTime' => DateTimeProperty(
       name: name,
       type: type,
       readonly: readonly,
+      changedAt: changedAt,
       value: DateTime.tryParse(json['value'] as String? ?? ''),
     ),
     'enum' => EnumValueProperty(
       name: name,
       type: type,
       readonly: readonly,
+      changedAt: changedAt,
       value: json['value'] as String?,
       allowedValues: List.unmodifiable((json['allowedValues']! as List<Object?>).cast<String>()),
     ),
@@ -30,6 +40,7 @@ Property propertyFromJson(Map<String, Object?> json) {
       name: name,
       type: type,
       readonly: readonly,
+      changedAt: changedAt,
       unit: _unit(json['unit']),
       value: (json['value'] as num?)?.toDouble(),
       minimum: (json['minimum'] as num?)?.toDouble(),
@@ -44,12 +55,14 @@ ColorProperty _colorProperty(
   required String name,
   required PropertyType type,
   required bool readonly,
+  required DateTime? changedAt,
 }) {
   final (:x, :y) = _coordinate(json['xy']);
   return ColorProperty(
     name: name,
     type: type,
     readonly: readonly,
+    changedAt: changedAt,
     x: x,
     y: y,
     gamut: _gamut(json['gamut']),
