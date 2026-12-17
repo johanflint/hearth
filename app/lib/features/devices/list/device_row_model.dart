@@ -9,6 +9,7 @@ import 'package:hearth_app/features/devices/light_state.dart';
 import 'package:hearth_app/features/devices/motion_sensor_state.dart';
 import 'package:hearth_app/features/devices/property_extension.dart';
 import 'package:hearth_app/features/devices/remote_state.dart';
+import 'package:hearth_app/features/devices/smart_switch_state.dart';
 import 'package:material_ui/material_ui.dart';
 
 @immutable
@@ -143,13 +144,11 @@ DeviceRowModel _contactSensor(Device device, DateTime now) {
 }
 
 DeviceRowModel _smartSwitch(Device device) {
+  final smartSwitch = SmartSwitchState.of(device);
   final connectivity = device.connectivity;
-  final channels = device.properties.values
-      .where((p) => p.type == .on)
-      .whereType<BooleanProperty>()
-      .toList();
-  final onCount = channels.where((p) => p.value).length;
-  final isOn = onCount > 0 && connectivity != .disconnected;
+  final channels = smartSwitch.channels;
+  final onCount = smartSwitch.onCount;
+  final isOn = onCount > 0 && device.isReachable;
 
   return DeviceRowModel(
     icon: isOn ? Icons.toggle_on_outlined : Icons.toggle_off_outlined,
