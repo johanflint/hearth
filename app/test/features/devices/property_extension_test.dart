@@ -26,6 +26,13 @@ void main() {
       expect(numberWith(0.4, .percentage).format(), '0%');
     });
 
+    test('rounds to at most the given decimals, without trailing zeros', () {
+      expect(numberWith(10.139113857366794, .lux).format(decimals: 2), '10.14 lx');
+      expect(numberWith(16.3, .degreesCelsius).format(decimals: 2), '16.3°C');
+      expect(numberWith(72, .percentage).format(decimals: 2), '72%');
+      expect(numberWith(0.999, .none).format(decimals: 2), '1');
+    });
+
     test('shows at least the given minimum', () {
       expect(numberWith(0.4, .percentage).format(atLeast: 1), '1%');
       expect(numberWith(72, .percentage).format(atLeast: 1), '72%');
