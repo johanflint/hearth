@@ -46,19 +46,38 @@ class DeviceDetailPage extends StatelessWidget {
             child: switch (device) {
               null when status == .live => const _NotFound(),
               null => const _Loading(),
-              final device => SingleChildScrollView(
-                padding: Spacing.page,
+              final device => DefaultTabController(
+                length: 2,
                 child: Column(
                   crossAxisAlignment: .stretch,
-                  spacing: Spacing.xl,
                   children: [
-                    _Header(device: device, group: group),
-                    if (device.type == .light) LightOverview(device: device),
-                    if (device.type == .motionSensor) MotionSensorOverview(device: device),
-                    if (device.type == .contactSensor) ContactSensorOverview(device: device),
-                    if (device.type == .remote) RemoteOverview(device: device),
-                    if (device.type == .smartSwitch) SmartSwitchOverview(device: device),
-                    if (device.type == .presenceSensor) PresenceSensorOverview(device: device),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        Spacing.xl,
+                        Spacing.sm,
+                        Spacing.xl,
+                        Spacing.md,
+                      ),
+                      child: _Header(device: device, group: group),
+                    ),
+                    const TabBar(
+                      isScrollable: true,
+                      tabAlignment: .start,
+                      // Each tab pads its label by 16, so this lines the labels up with the page
+                      padding: EdgeInsets.symmetric(horizontal: Spacing.xl - 16),
+                      tabs: [
+                        Tab(text: 'Overview'),
+                        Tab(text: 'Properties'),
+                      ],
+                    ),
+                    Expanded(
+                      child: TabBarView(
+                        children: [
+                          _TabContent(child: _Overview(device: device)),
+                          const SizedBox.shrink(),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -108,6 +127,39 @@ class _Header extends StatelessWidget {
       ],
     );
   }
+}
+
+class _TabContent extends StatelessWidget {
+  const _TabContent({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => SingleChildScrollView(
+    padding: const EdgeInsets.fromLTRB(Spacing.xl, Spacing.lg, Spacing.xl, Spacing.xxl),
+    child: child,
+  );
+}
+
+class _Overview extends StatelessWidget {
+  const _Overview({required this.device});
+
+  final Device device;
+
+  @override
+  Widget build(BuildContext context) => switch (device.type) {
+    .light => LightOverview(device: device),
+    .motionSensor => MotionSensorOverview(device: device),
+    .remote => RemoteOverview(device: device),
+    .contactSensor => ContactSensorOverview(device: device),
+    .smartSwitch => SmartSwitchOverview(device: device),
+    .presenceSensor => PresenceSensorOverview(device: device),
+    .unknown => const EmptyState(
+      icon: Icons.devices_other_outlined,
+      title: 'No overview',
+      message: "Hearth doesn't know this kind of device yet.",
+    ),
+  };
 }
 
 class _NotFound extends StatelessWidget {
