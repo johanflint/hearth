@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:hearth_app/core/device_json.dart';
 import 'package:hearth_app/core/group_json.dart';
 import 'package:hearth_app/core/property_json.dart';
+import 'package:hearth_app/core/server_sent_events.dart';
 import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/group.dart';
 import 'package:hearth_app/domain/property.dart';
@@ -79,48 +80,12 @@ final class HearthClient {
     // Delegating with yield* passes a cancel straight on to the connection. An await for loop would
     // only notice it at the next event, which can be 45 seconds away.
     try {
-      yield* lines.transform(_sseParser());
+      yield* lines
+          .transform(serverSentEvents())
+          .expand((event) => [?_parseEvent(event.name, event.data)]);
     } finally {
       _log.info('Disconnected');
     }
-  }
-
-  // Parses the stream according to https://html.spec.whatwg.org/multipage/server-sent-events.html
-  StreamTransformer<String, DeviceEvent> _sseParser() {
-    String? name;
-    final data = <String>[];
-
-    return StreamTransformer.fromHandlers(
-      handleData: (line, sink) {
-        if (line.isEmpty) {
-          if (name != null || data.isNotEmpty) {
-            final event = _parseEvent(name ?? 'message', data.join('\n'));
-            if (event != null) {
-              sink.add(event);
-            }
-          }
-          name = null;
-          data.clear();
-          return;
-        }
-
-        final colon = line.indexOf(':');
-        if (colon == 0) {
-          return; // A keep-alive comment
-        }
-
-        // Per the spec a line without a colon is a field with an empty value, and only a single
-        // space after the colon is dropped
-        final field = colon == -1 ? line : line.substring(0, colon);
-        final value = colon == -1 ? '' : line.substring(colon + 1).removePrefix(' ');
-        switch (field) {
-          case 'event':
-            name = value;
-          case 'data':
-            data.add(value);
-        }
-      },
-    );
   }
 
   Map<String, String> get _headers => {'Authorization': 'Bearer $token'};
@@ -204,8 +169,4 @@ class HearthClientException implements Exception {
 
   @override
   String toString() => 'HearthClientException($statusCode $reasonPhrase): $body';
-}
-
-extension on String {
-  String removePrefix(String prefix) => startsWith(prefix) ? substring(prefix.length) : this;
 }
