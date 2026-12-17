@@ -18,6 +18,9 @@ abstract final class Spacing {
   static const double xxl = 32;
 
   static const page = EdgeInsets.fromLTRB(xl, sm, xl, xxl);
+
+  /// Tighter than [xs]; tags sit inside a list tile's subtitle.
+  static const tag = EdgeInsets.symmetric(horizontal: 6, vertical: 1);
 }
 
 abstract final class Layout {
@@ -26,6 +29,7 @@ abstract final class Layout {
 }
 
 abstract final class Radii {
+  static const double tag = 4;
   static const double control = 12;
   static const double card = 16;
   static const double cardLarge = 22;
