@@ -28,7 +28,7 @@ class PresenceSensorOverview extends StatelessWidget {
           builder: (_, now) => StatusCard(
             icon: Icons.sensor_occupied_outlined,
             color: theme.colorScheme.primary,
-            lit: false,
+            lit: device.isReachable && presenceSensor.occupiedCount > 0,
             title: switch ((device.isReachable, presenceSensor.occupiedCount)) {
               (false, _) => 'Unknown',
               (_, 0) => 'No presence',

@@ -103,6 +103,7 @@ DeviceRowModel _motionSensor(Device device, DateTime now) {
           false => 'No motion$since',
           null => 'No reading',
         },
+    lit: motion == true,
   );
 }
 
@@ -140,6 +141,7 @@ DeviceRowModel _contactSensor(Device device, DateTime now) {
           'open' => 'Open$since',
           _ => 'No reading',
         },
+    lit: device.isReachable && contactSensor.isOpen,
   );
 }
 
@@ -182,6 +184,7 @@ DeviceRowModel _presenceSensor(Device device) {
           _ when occupied == zones.length => 'Presence',
           _ => 'Presence · $occupied of ${zones.length} zones',
         },
+    lit: occupied > 0,
   );
 }
 

@@ -22,4 +22,7 @@ class ContactSensorState {
   final bool? tampered;
 
   final NumberProperty? batteryLevel;
+
+  /// False until the sensor has reported.
+  bool get isOpen => contact == 'open';
 }

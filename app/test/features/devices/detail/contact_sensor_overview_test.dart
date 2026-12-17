@@ -4,6 +4,7 @@ import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/property.dart';
 import 'package:hearth_app/features/devices/detail/contact_sensor_overview.dart';
 import 'package:hearth_app/features/devices/detail/details_card.dart';
+import 'package:hearth_app/features/devices/detail/status_card.dart';
 import 'package:hearth_app/theme/hearth_theme.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -76,8 +77,10 @@ void main() {
     ),
   );
 
+  bool isLit(WidgetTester tester) => tester.widget<StatusCard>(find.byType(StatusCard)).lit;
+
   group('ContactSensorOverview', () {
-    testWidgets('shows open and when it was opened', (tester) async {
+    testWidgets('shows open and when it was opened, lit', (tester) async {
       await pumpOverview(
         tester,
         contactSensorWith(contact: 'open', lastChanged: now.subtract(const Duration(minutes: 2))),
@@ -85,9 +88,10 @@ void main() {
 
       expect(find.text('Open'), findsOneWidget);
       expect(find.text('Opened 2 min ago'), findsOneWidget);
+      expect(isLit(tester), isTrue);
     });
 
-    testWidgets('shows closed and when it was closed', (tester) async {
+    testWidgets('shows closed and when it was closed, unlit', (tester) async {
       await pumpOverview(
         tester,
         contactSensorWith(contact: 'closed', lastChanged: now.subtract(const Duration(hours: 3))),
@@ -95,6 +99,7 @@ void main() {
 
       expect(find.text('Closed'), findsOneWidget);
       expect(find.text('Closed 3 hr ago'), findsOneWidget);
+      expect(isLit(tester), isFalse);
     });
 
     testWidgets('shows no subtitle until the contact has changed', (tester) async {
@@ -140,7 +145,9 @@ void main() {
       expect(find.byType(DetailsCard), findsNothing);
     });
 
-    testWidgets('shows an unreachable sensor as unknown, without stale readings', (tester) async {
+    testWidgets('shows an unreachable sensor as unknown and unlit, without stale readings', (
+      tester,
+    ) async {
       await pumpOverview(
         tester,
         contactSensorWith(
@@ -155,6 +162,7 @@ void main() {
       expect(find.text('Unknown'), findsOneWidget);
       expect(find.textContaining('Opened'), findsNothing);
       expect(find.byType(DetailsCard), findsNothing);
+      expect(isLit(tester), isFalse);
     });
   });
 }

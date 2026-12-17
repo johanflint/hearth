@@ -4,6 +4,7 @@ import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/property.dart';
 import 'package:hearth_app/features/devices/detail/details_card.dart';
 import 'package:hearth_app/features/devices/detail/motion_sensor_overview.dart';
+import 'package:hearth_app/features/devices/detail/status_card.dart';
 import 'package:hearth_app/theme/hearth_theme.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -80,8 +81,10 @@ void main() {
     ),
   );
 
+  bool isLit(WidgetTester tester) => tester.widget<StatusCard>(find.byType(StatusCard)).lit;
+
   group('MotionSensorOverview', () {
-    testWidgets('shows motion and when it was detected', (tester) async {
+    testWidgets('shows motion and when it was detected, lit', (tester) async {
       await pumpOverview(
         tester,
         motionSensorWith(motion: true, lastChanged: now.subtract(const Duration(minutes: 2))),
@@ -89,9 +92,10 @@ void main() {
 
       expect(find.text('Motion'), findsOneWidget);
       expect(find.text('Detected 2 min ago'), findsOneWidget);
+      expect(isLit(tester), isTrue);
     });
 
-    testWidgets('shows no motion and when it was last seen', (tester) async {
+    testWidgets('shows no motion and when it was last seen, unlit', (tester) async {
       await pumpOverview(
         tester,
         motionSensorWith(motion: false, lastChanged: now.subtract(const Duration(hours: 3))),
@@ -99,6 +103,7 @@ void main() {
 
       expect(find.text('No motion'), findsOneWidget);
       expect(find.text('Last motion 3 hr ago'), findsOneWidget);
+      expect(isLit(tester), isFalse);
     });
 
     testWidgets('shows no subtitle until motion has changed', (tester) async {
@@ -131,7 +136,9 @@ void main() {
       expect(find.byType(DetailsCard), findsNothing);
     });
 
-    testWidgets('shows an unreachable sensor as unknown, without stale readings', (tester) async {
+    testWidgets('shows an unreachable sensor as unknown and unlit, without stale readings', (
+      tester,
+    ) async {
       await pumpOverview(
         tester,
         motionSensorWith(motion: true, lastChanged: now, disconnected: true, temperature: 21),
@@ -141,6 +148,7 @@ void main() {
       expect(find.textContaining('Detected'), findsNothing);
       expect(find.byType(DetailsCard), findsNothing);
       expect(find.byIcon(Icons.directions_walk_outlined), findsOneWidget);
+      expect(isLit(tester), isFalse);
     });
   });
 }

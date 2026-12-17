@@ -31,7 +31,7 @@ class MotionSensorOverview extends StatelessWidget {
                 ? Icons.directions_run_outlined
                 : Icons.directions_walk_outlined,
             color: theme.colorScheme.primary,
-            lit: false,
+            lit: device.isReachable && motionSensor.motion == true,
             title: switch ((device.isReachable, motionSensor.motion)) {
               (false, _) => 'Unknown',
               (_, true) => 'Motion',

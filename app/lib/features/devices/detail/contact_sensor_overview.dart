@@ -30,7 +30,7 @@ class ContactSensorOverview extends StatelessWidget {
           builder: (_, now) => StatusCard(
             icon: Icons.door_front_door_outlined,
             color: theme.colorScheme.primary,
-            lit: false,
+            lit: reachable && contactSensor.isOpen,
             title: switch ((reachable, contactSensor.contact)) {
               (false, _) => 'Unknown',
               (_, 'open') => 'Open',

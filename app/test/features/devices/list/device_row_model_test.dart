@@ -478,9 +478,23 @@ void main() {
       expect(model.icon, Icons.directions_walk_outlined);
     });
 
-    test('is never lit', () {
+    test('is lit on motion', () {
       expect(
         summarize(motionSensorWith(motion: true, connectivity: 'connected'), now: now).lit,
+        isTrue,
+      );
+    });
+
+    test('is unlit without motion', () {
+      expect(
+        summarize(motionSensorWith(motion: false, connectivity: 'connected'), now: now).lit,
+        isFalse,
+      );
+    });
+
+    test('is unlit when disconnected, even if motion was last known', () {
+      expect(
+        summarize(motionSensorWith(motion: true, connectivity: 'disconnected'), now: now).lit,
         isFalse,
       );
     });
@@ -724,16 +738,25 @@ void main() {
       expect(model.connectivity, Connectivity.issues);
     });
 
-    test('shows a door that is never lit, whether open or closed', () {
-      for (final contact in ['open', 'closed']) {
+    test('shows a door that is lit when open and unlit when closed', () {
+      for (final (contact, lit) in [('open', true), ('closed', false)]) {
         final model = summarize(
           contactSensorWith(contact: contact, connectivity: 'connected'),
           now: now,
         );
 
         expect(model.icon, Icons.door_front_door_outlined, reason: contact);
-        expect(model.lit, isFalse, reason: contact);
+        expect(model.lit, lit, reason: contact);
       }
+    });
+
+    test('is unlit when disconnected, even if last known open', () {
+      final model = summarize(
+        contactSensorWith(contact: 'open', connectivity: 'disconnected'),
+        now: now,
+      );
+
+      expect(model.lit, isFalse);
     });
 
     test('is open', () {
@@ -951,9 +974,27 @@ void main() {
       expect(model.status, 'Presence');
     });
 
-    test('is never lit, even when occupied', () {
+    test('is lit when any zone is occupied', () {
       final model = summarize(
-        presenceSensorWith(connectivity: 'connected', zones: [true]),
+        presenceSensorWith(connectivity: 'connected', zones: [false, true]),
+        now: now,
+      );
+
+      expect(model.lit, isTrue);
+    });
+
+    test('is unlit when no zone is occupied', () {
+      final model = summarize(
+        presenceSensorWith(connectivity: 'connected', zones: [false, false]),
+        now: now,
+      );
+
+      expect(model.lit, isFalse);
+    });
+
+    test('is unlit when disconnected, even if last known occupied', () {
+      final model = summarize(
+        presenceSensorWith(connectivity: 'disconnected', zones: [true]),
         now: now,
       );
 

@@ -58,11 +58,13 @@ void main() {
     for (final row in tester.widgetList<ValueRow>(find.byType(ValueRow))) (row.label, row.value),
   ];
 
+  bool isLit(WidgetTester tester) => tester.widget<StatusCard>(find.byType(StatusCard)).lit;
+
   Finder statusText(String text) =>
       find.descendant(of: find.byType(StatusCard), matching: find.text(text));
 
   group('PresenceSensorOverview', () {
-    testWidgets('shows a single zone with presence', (tester) async {
+    testWidgets('shows a single zone with presence, lit', (tester) async {
       await pumpOverview(
         tester,
         presenceSensorWith(
@@ -72,10 +74,11 @@ void main() {
 
       expect(find.text('Presence'), findsOneWidget);
       expect(find.text('Detected 2 min ago'), findsOneWidget);
+      expect(isLit(tester), isTrue);
       expect(find.byType(DetailsCard), findsNothing);
     });
 
-    testWidgets('shows a single zone without presence', (tester) async {
+    testWidgets('shows a single zone without presence, unlit', (tester) async {
       await pumpOverview(
         tester,
         presenceSensorWith(
@@ -85,6 +88,7 @@ void main() {
 
       expect(find.text('No presence'), findsOneWidget);
       expect(find.text('Last presence 3 hr ago'), findsOneWidget);
+      expect(isLit(tester), isFalse);
     });
 
     testWidgets('shows no subtitle until a zone has changed', (tester) async {
@@ -94,7 +98,7 @@ void main() {
       expect(find.textContaining('ago'), findsNothing);
     });
 
-    testWidgets('shows presence when any zone has presence, and which changed last', (
+    testWidgets('shows presence when any zone has presence, lit, and which changed last', (
       tester,
     ) async {
       await pumpOverview(
@@ -109,6 +113,7 @@ void main() {
 
       expect(statusText('Presence'), findsOneWidget);
       expect(find.text('Zone 2 cleared 5 min ago'), findsOneWidget);
+      expect(isLit(tester), isTrue);
     });
 
     testWidgets('names the zone that last detected presence', (tester) async {
@@ -155,7 +160,9 @@ void main() {
       ]);
     });
 
-    testWidgets('shows an unreachable sensor as unknown, without stale readings', (tester) async {
+    testWidgets('shows an unreachable sensor as unknown and unlit, without stale readings', (
+      tester,
+    ) async {
       await pumpOverview(
         tester,
         presenceSensorWith(
@@ -167,6 +174,7 @@ void main() {
       expect(find.text('Unknown'), findsOneWidget);
       expect(find.textContaining('ago'), findsNothing);
       expect(find.byType(DetailsCard), findsNothing);
+      expect(isLit(tester), isFalse);
     });
   });
 }
