@@ -6,6 +6,7 @@ import 'package:hearth_app/features/devices/connectivity_dot.dart';
 import 'package:hearth_app/features/devices/date_time_extension.dart';
 import 'package:hearth_app/features/devices/light_color.dart';
 import 'package:hearth_app/features/devices/light_state.dart';
+import 'package:hearth_app/features/devices/motion_sensor_state.dart';
 import 'package:hearth_app/features/devices/property_extension.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -84,10 +85,10 @@ String? _lightLabel(Color? lampColor, double? kelvin) => switch ((lampColor, kel
 };
 
 DeviceRowModel _motionSensor(Device device, DateTime now) {
+  final motionSensor = MotionSensorState.of(device);
   final connectivity = device.connectivity;
-  final motion = connectivity == .disconnected ? null : device.property(PropertyKeys.motion)?.value;
-  final motionLastChanged = device.property(PropertyKeys.motionLastChanged)?.value;
-  final since = _since(motionLastChanged, now);
+  final motion = device.isReachable ? motionSensor.motion : null;
+  final since = _since(motionSensor.lastChanged, now);
 
   return DeviceRowModel(
     icon: motion == true ? Icons.directions_run_outlined : Icons.directions_walk_outlined,
