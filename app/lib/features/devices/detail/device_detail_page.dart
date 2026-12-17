@@ -7,6 +7,7 @@ import 'package:hearth_app/features/devices/connectivity_dot.dart';
 import 'package:hearth_app/features/devices/detail/contact_sensor_overview.dart';
 import 'package:hearth_app/features/devices/detail/light_overview.dart';
 import 'package:hearth_app/features/devices/detail/motion_sensor_overview.dart';
+import 'package:hearth_app/features/devices/detail/presence_sensor_overview.dart';
 import 'package:hearth_app/features/devices/detail/remote_overview.dart';
 import 'package:hearth_app/features/devices/detail/smart_switch_overview.dart';
 import 'package:hearth_app/features/devices/devices_bloc.dart';
@@ -57,6 +58,7 @@ class DeviceDetailPage extends StatelessWidget {
                     if (device.type == .contactSensor) ContactSensorOverview(device: device),
                     if (device.type == .remote) RemoteOverview(device: device),
                     if (device.type == .smartSwitch) SmartSwitchOverview(device: device),
+                    if (device.type == .presenceSensor) PresenceSensorOverview(device: device),
                   ],
                 ),
               ),
