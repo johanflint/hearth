@@ -1,4 +1,4 @@
-import 'package:hearth_app/features/devices/device_filter.dart';
+import 'package:hearth_app/features/devices/list/device_filter.dart';
 
 extension DeviceFilterLabel on DeviceFilter {
   String toLabel() => switch (this) {

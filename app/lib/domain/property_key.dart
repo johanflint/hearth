@@ -53,4 +53,5 @@ extension DeviceProperties on Device {
   }
 
   bool get isUnreachable => connectivity == .disconnected;
+  bool get isReachable => !isUnreachable;
 }

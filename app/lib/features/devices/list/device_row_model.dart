@@ -1,12 +1,15 @@
-import 'dart:math' as math;
-
-import 'package:collection/collection.dart';
 import 'package:hearth_app/domain/device.dart';
-import 'package:hearth_app/domain/property.dart';
 import 'package:hearth_app/domain/property_key.dart';
+import 'package:hearth_app/features/devices/connectivity_dot.dart';
+import 'package:hearth_app/features/devices/contact_sensor_state.dart';
 import 'package:hearth_app/features/devices/date_time_extension.dart';
 import 'package:hearth_app/features/devices/light_color.dart';
-import 'package:hearth_app/features/devices/unit_extension.dart';
+import 'package:hearth_app/features/devices/light_state.dart';
+import 'package:hearth_app/features/devices/motion_sensor_state.dart';
+import 'package:hearth_app/features/devices/presence_sensor_state.dart';
+import 'package:hearth_app/features/devices/property_extension.dart';
+import 'package:hearth_app/features/devices/remote_state.dart';
+import 'package:hearth_app/features/devices/smart_switch_state.dart';
 import 'package:material_ui/material_ui.dart';
 
 @immutable
@@ -52,20 +55,11 @@ DeviceRowModel summarize(Device device, {required DateTime now}) => switch (devi
 };
 
 DeviceRowModel _light(Device device) {
-  final isOn = device.property(PropertyKeys.on)?.value ?? false;
+  final light = LightState.of(device);
   final connectivity = device.connectivity;
-  final temperature = device.property(PropertyKeys.colorTemperature);
-  final color = device.property(PropertyKeys.color);
 
-  final kelvin = temperature?.value;
-  final showsColor = color != null && (kelvin == null || !isWhiteLight(color.x, color.y, kelvin));
-  final lampColor = showsColor ? xyToColor(color.x, color.y, gamut: color.gamut) : null;
-
-  final brightness = switch (device.property(PropertyKeys.brightness)) {
-    NumberProperty(:final value?, :final unit) => '${math.max(1, value.round())}${unit.toLabel()}',
-    _ => null,
-  };
-  final label = _lightLabel(lampColor, kelvin);
+  final brightness = light.brightness?.format(atLeast: 1);
+  final label = _lightLabel(light.color, light.colorTemperature?.value);
   final details = [?brightness, ?label];
 
   return DeviceRowModel(
@@ -74,13 +68,13 @@ DeviceRowModel _light(Device device) {
     connectivity: connectivity,
     status:
         _warning(device) ??
-        switch ((isOn, details)) {
+        switch ((light.isOn, details)) {
           (false, _) => 'Off',
           (_, []) => 'On',
           _ => details.join(' · '),
         },
-    tint: lampColor,
-    lit: isOn && connectivity != .disconnected,
+    tint: light.color,
+    lit: light.isOn && device.isReachable,
   );
 }
 
@@ -93,10 +87,10 @@ String? _lightLabel(Color? lampColor, double? kelvin) => switch ((lampColor, kel
 };
 
 DeviceRowModel _motionSensor(Device device, DateTime now) {
+  final motionSensor = MotionSensorState.of(device);
   final connectivity = device.connectivity;
-  final motion = connectivity == .disconnected ? null : device.property(PropertyKeys.motion)?.value;
-  final motionLastChanged = device.property(PropertyKeys.motionLastChanged)?.value;
-  final since = _since(motionLastChanged, now);
+  final motion = device.isReachable ? motionSensor.motion : null;
+  final since = _since(motionSensor.lastChanged, now);
 
   return DeviceRowModel(
     icon: motion == true ? Icons.directions_run_outlined : Icons.directions_walk_outlined,
@@ -109,17 +103,13 @@ DeviceRowModel _motionSensor(Device device, DateTime now) {
           false => 'No motion$since',
           null => 'No reading',
         },
+    lit: motion == true,
   );
 }
 
 DeviceRowModel _remote(Device device, DateTime now) {
+  final remote = RemoteState.of(device);
   final connectivity = device.connectivity;
-  final lastUsed = device.properties.values
-      .where((p) => p.type == .buttonLastChanged)
-      .whereType<DateTimeProperty>()
-      .map((p) => p.value)
-      .nonNulls
-      .maxOrNull;
 
   return DeviceRowModel(
     icon: Icons.settings_remote_outlined,
@@ -127,20 +117,18 @@ DeviceRowModel _remote(Device device, DateTime now) {
     connectivity: connectivity,
     status:
         _warning(device) ??
-        switch (lastUsed) {
-          (final used?) => 'Used · ${used.timeAgo(now)}',
+        switch (remote.lastPressed?.lastPressed) {
+          final used? => 'Used · ${used.timeAgo(now)}',
           _ => 'Never used',
         },
   );
 }
 
 DeviceRowModel _contactSensor(Device device, DateTime now) {
+  final contactSensor = ContactSensorState.of(device);
   final connectivity = device.connectivity;
-  final contact = connectivity == .disconnected
-      ? null
-      : device.property(PropertyKeys.contactSensor)?.value;
-  final lastUsed = device.property(PropertyKeys.contactSensorLastChanged)?.value;
-  final since = _since(lastUsed, now);
+  final contact = device.isReachable ? contactSensor.contact : null;
+  final since = _since(contactSensor.lastChanged, now);
 
   return DeviceRowModel(
     icon: Icons.door_front_door_outlined,
@@ -153,17 +141,16 @@ DeviceRowModel _contactSensor(Device device, DateTime now) {
           'open' => 'Open$since',
           _ => 'No reading',
         },
+    lit: device.isReachable && contactSensor.isOpen,
   );
 }
 
 DeviceRowModel _smartSwitch(Device device) {
+  final smartSwitch = SmartSwitchState.of(device);
   final connectivity = device.connectivity;
-  final channels = device.properties.values
-      .where((p) => p.type == .on)
-      .whereType<BooleanProperty>()
-      .toList();
-  final onCount = channels.where((p) => p.value).length;
-  final isOn = onCount > 0 && connectivity != .disconnected;
+  final channels = smartSwitch.channels;
+  final onCount = smartSwitch.onCount;
+  final isOn = onCount > 0 && device.isReachable;
 
   return DeviceRowModel(
     icon: isOn ? Icons.toggle_on_outlined : Icons.toggle_off_outlined,
@@ -181,12 +168,10 @@ DeviceRowModel _smartSwitch(Device device) {
 }
 
 DeviceRowModel _presenceSensor(Device device) {
+  final presenceSensor = PresenceSensorState.of(device);
   final connectivity = device.connectivity;
-  final zones = device.properties.values
-      .where((p) => p.type == .presence)
-      .whereType<BooleanProperty>()
-      .toList();
-  final occupied = connectivity == .disconnected ? 0 : zones.where((p) => p.value).length;
+  final zones = presenceSensor.zones;
+  final occupied = device.isReachable ? presenceSensor.occupiedCount : 0;
 
   return DeviceRowModel(
     icon: Icons.sensor_occupied_outlined,
@@ -199,6 +184,7 @@ DeviceRowModel _presenceSensor(Device device) {
           _ when occupied == zones.length => 'Presence',
           _ => 'Presence · $occupied of ${zones.length} zones',
         },
+    lit: occupied > 0,
   );
 }
 
@@ -212,8 +198,7 @@ DeviceRowModel _unknown(Device device) => DeviceRowModel(
 String? _warning(Device device) => _connectivityWarning(device) ?? _batteryWarning(device);
 
 String? _connectivityWarning(Device device) => switch (device.connectivity) {
-  .disconnected => 'Unreachable',
-  .issues => 'Connection issues',
+  .disconnected || .issues => device.connectivity.label,
   _ => null,
 };
 

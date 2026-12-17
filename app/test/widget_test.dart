@@ -5,8 +5,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hearth_app/core/device_repository.dart';
 import 'package:hearth_app/core/group_repository.dart';
 import 'package:hearth_app/core/hearth_client.dart';
-import 'package:hearth_app/features/devices/devices_page.dart';
+import 'package:hearth_app/features/devices/list/devices_page.dart';
 import 'package:hearth_app/main.dart';
+import 'package:hearth_app/router.dart';
 import 'package:hearth_app/widgets/section.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -64,7 +65,11 @@ HearthClient clientWith(
 }
 
 Future<void> pumpApp(WidgetTester tester, HearthClient client) => tester.pumpWidget(
-  App(deviceRepository: DeviceRepository(client), groupRepository: GroupRepository(client)),
+  App(
+    deviceRepository: DeviceRepository(client),
+    groupRepository: GroupRepository(client),
+    router: createRouter(),
+  ),
 );
 
 /// The section titles in the order they appear on the page.

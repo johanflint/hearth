@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/group.dart';
-import 'package:hearth_app/features/devices/device_section.dart';
+import 'package:hearth_app/features/devices/list/device_section.dart';
 
 Device deviceWith(String id, [DeviceType type = .light]) => Device(
   id: id,

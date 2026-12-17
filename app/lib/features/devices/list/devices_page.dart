@@ -1,12 +1,14 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:go_router/go_router.dart';
 import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/group.dart';
-import 'package:hearth_app/features/devices/device_filter.dart';
-import 'package:hearth_app/features/devices/device_filter_bar.dart';
-import 'package:hearth_app/features/devices/device_filter_cubit.dart';
-import 'package:hearth_app/features/devices/device_section.dart';
-import 'package:hearth_app/features/devices/device_tile.dart';
 import 'package:hearth_app/features/devices/devices_bloc.dart';
+import 'package:hearth_app/features/devices/empty_state.dart';
+import 'package:hearth_app/features/devices/list/device_filter.dart';
+import 'package:hearth_app/features/devices/list/device_filter_bar.dart';
+import 'package:hearth_app/features/devices/list/device_filter_cubit.dart';
+import 'package:hearth_app/features/devices/list/device_section.dart';
+import 'package:hearth_app/features/devices/list/device_tile.dart';
 import 'package:hearth_app/theme/dimensions.dart';
 import 'package:hearth_app/theme/hearth_colors.dart';
 import 'package:hearth_app/widgets/clock.dart';
@@ -304,7 +306,12 @@ class _DeviceCard extends StatelessWidget {
       children: [
         for (final (index, device) in devices.indexed) ...[
           if (index > 0) const Divider(height: 1, indent: Spacing.lg, endIndent: Spacing.lg),
-          DeviceTile(device, now: now, key: Key(device.id)),
+          DeviceTile(
+            device,
+            now: now,
+            key: Key(device.id),
+            onTap: () => context.go('/devices/${Uri.encodeComponent(device.id)}'),
+          ),
         ],
       ],
     ),
@@ -373,7 +380,7 @@ class _NoDevices extends StatelessWidget {
   const _NoDevices();
 
   @override
-  Widget build(BuildContext context) => const _EmptyState(
+  Widget build(BuildContext context) => const EmptyState(
     icon: Icons.devices_other_outlined,
     title: 'No devices yet',
     message: 'Devices show up here as soon as Hearth discovers them.',
@@ -387,7 +394,7 @@ class _NoMatches extends StatelessWidget {
   final String search;
 
   @override
-  Widget build(BuildContext context) => _EmptyState(
+  Widget build(BuildContext context) => EmptyState(
     icon: Icons.search_off,
     title: 'No matches for "$search"',
     message: 'Check the spelling, or try part of the name.',
@@ -396,49 +403,4 @@ class _NoMatches extends StatelessWidget {
       child: const Text('Clear search'),
     ),
   );
-}
-
-class _EmptyState extends StatelessWidget {
-  const _EmptyState({required this.icon, required this.title, required this.message, this.action});
-
-  final IconData icon;
-  final String title;
-  final String message;
-  final Widget? action;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-
-    return Card(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: Spacing.xl, vertical: Spacing.xxl),
-        child: Column(
-          spacing: Spacing.sm,
-          children: [
-            DecoratedBox(
-              decoration: BoxDecoration(
-                color: scheme.surfaceContainerHighest,
-                borderRadius: BorderRadius.circular(Radii.card),
-              ),
-              child: SizedBox.square(
-                dimension: 56,
-                child: Icon(icon, color: scheme.onSurfaceVariant),
-              ),
-            ),
-            const SizedBox(height: Spacing.xs),
-            Text(title, textAlign: .center, style: theme.textTheme.titleMedium),
-            Text(
-              message,
-              textAlign: .center,
-              style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
-            ),
-            ?action,
-          ],
-        ),
-      ),
-    );
-  }
 }

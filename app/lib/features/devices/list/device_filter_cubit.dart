@@ -1,6 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:hearth_app/features/devices/device_filter.dart';
+import 'package:hearth_app/features/devices/list/device_filter.dart';
 
 class DeviceFilterCubit extends Cubit<DeviceFilterState> {
   DeviceFilterCubit(super.initialState);

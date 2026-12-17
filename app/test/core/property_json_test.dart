@@ -27,6 +27,40 @@ void main() {
       expect(boolean.value, isTrue);
     });
 
+    test('parses when the value last changed', () {
+      final property = parse({
+        'name': 'on',
+        'propertyType': 'on',
+        'readonly': false,
+        'changedAt': '2026-12-07T21:00:00Z',
+        'kind': 'boolean',
+        'value': true,
+      });
+
+      expect(property.changedAt, DateTime.utc(2026, 12, 7, 21));
+    });
+
+    test('parses a property that has not changed yet', () {
+      final withNull = parse({
+        'name': 'on',
+        'propertyType': 'on',
+        'readonly': false,
+        'changedAt': null,
+        'kind': 'boolean',
+        'value': true,
+      });
+      final withoutKey = parse({
+        'name': 'on',
+        'propertyType': 'on',
+        'readonly': false,
+        'kind': 'boolean',
+        'value': true,
+      });
+
+      expect(withNull.changedAt, isNull);
+      expect(withoutKey.changedAt, isNull);
+    });
+
     test('parses a color property with a gamut', () {
       final property = parse({
         'name': 'color',

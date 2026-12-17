@@ -2,8 +2,8 @@ import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/group.dart';
-import 'package:hearth_app/features/devices/device_filter.dart';
-import 'package:hearth_app/features/devices/device_type_extension.dart';
+import 'package:hearth_app/features/devices/list/device_filter.dart';
+import 'package:hearth_app/features/devices/list/device_type_extension.dart';
 
 @immutable
 class DeviceSection {

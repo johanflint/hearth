@@ -1,5 +1,5 @@
-import 'package:hearth_app/features/devices/device_filter.dart';
-import 'package:hearth_app/features/devices/device_filter_extension.dart';
+import 'package:hearth_app/features/devices/list/device_filter.dart';
+import 'package:hearth_app/features/devices/list/device_filter_extension.dart';
 import 'package:hearth_app/theme/dimensions.dart';
 import 'package:material_ui/material_ui.dart';
 

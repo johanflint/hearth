@@ -69,7 +69,7 @@ ThemeData hearthTheme(Brightness brightness) {
           warning: const Color(0xFF7F5A05),
         );
 
-  final base = ThemeData(brightness: brightness).textTheme;
+  final base = ThemeData(brightness: brightness).textTheme.apply(fontFamily: _sans);
   final sans = base.apply(bodyColor: scheme.onSurface, displayColor: scheme.onSurface);
   TextStyle? tabular(TextStyle? style) => style?.copyWith(fontFeatures: _tabularFigures);
   final text = sans.copyWith(

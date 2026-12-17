@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:collection/collection.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:hearth_app/core/device_repository.dart';
@@ -83,4 +84,7 @@ class DevicesState {
   final List<Group> groups;
 
   int get disconnectedCount => devices.values.where((device) => device.isUnreachable).length;
+
+  Group? deviceGroup(String deviceId) =>
+      groups.firstWhereOrNull((group) => group.deviceIds.contains(deviceId));
 }
