@@ -1,5 +1,4 @@
 import 'package:hearth_app/domain/device.dart';
-import 'package:hearth_app/domain/property.dart';
 import 'package:hearth_app/domain/property_key.dart';
 import 'package:hearth_app/features/devices/connectivity_dot.dart';
 import 'package:hearth_app/features/devices/contact_sensor_state.dart';
@@ -7,6 +6,7 @@ import 'package:hearth_app/features/devices/date_time_extension.dart';
 import 'package:hearth_app/features/devices/light_color.dart';
 import 'package:hearth_app/features/devices/light_state.dart';
 import 'package:hearth_app/features/devices/motion_sensor_state.dart';
+import 'package:hearth_app/features/devices/presence_sensor_state.dart';
 import 'package:hearth_app/features/devices/property_extension.dart';
 import 'package:hearth_app/features/devices/remote_state.dart';
 import 'package:hearth_app/features/devices/smart_switch_state.dart';
@@ -166,12 +166,10 @@ DeviceRowModel _smartSwitch(Device device) {
 }
 
 DeviceRowModel _presenceSensor(Device device) {
+  final presenceSensor = PresenceSensorState.of(device);
   final connectivity = device.connectivity;
-  final zones = device.properties.values
-      .where((p) => p.type == .presence)
-      .whereType<BooleanProperty>()
-      .toList();
-  final occupied = connectivity == .disconnected ? 0 : zones.where((p) => p.value).length;
+  final zones = presenceSensor.zones;
+  final occupied = device.isReachable ? presenceSensor.occupiedCount : 0;
 
   return DeviceRowModel(
     icon: Icons.sensor_occupied_outlined,
