@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hearth_app/core/device_repository.dart';
+import 'package:hearth_app/core/event_log_repository.dart';
 import 'package:hearth_app/core/group_repository.dart';
 import 'package:hearth_app/core/hearth_client.dart';
 import 'package:hearth_app/features/devices/list/devices_page.dart';
@@ -67,6 +68,7 @@ HearthClient clientWith(
 Future<void> pumpApp(WidgetTester tester, HearthClient client) => tester.pumpWidget(
   App(
     deviceRepository: DeviceRepository(client),
+    eventLogRepository: EventLogRepository(client),
     groupRepository: GroupRepository(client),
     router: createRouter(),
   ),

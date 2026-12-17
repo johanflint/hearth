@@ -163,17 +163,24 @@ void main() {
     expect(observer.errors, [isA<HearthClientException>()]);
   });
 
-  test('closes without waiting for the retry delay', () async {
-    final bloc = blocFor([unavailable], retryDelay: const Duration(hours: 1));
+  test('closes without waiting for the retry delay, and without reconnecting', () async {
+    final requestedPaths = <String>[];
+    final bloc = blocFor(
+      [unavailable],
+      requestedPaths: requestedPaths,
+      retryDelay: const Duration(hours: 1),
+    );
 
     final reconnecting = bloc.stream.firstWhere(
       (state) => state.status == ConnectionStatus.reconnecting,
     );
     bloc.add(const DevicesStarted());
     await reconnecting;
+    final requestsBeforeClose = requestedPaths.length;
 
     await bloc.close().timeout(const Duration(seconds: 1));
     expect(bloc.isClosed, isTrue);
+    expect(requestedPaths, hasLength(requestsBeforeClose));
   });
 
   group('groups', () {
