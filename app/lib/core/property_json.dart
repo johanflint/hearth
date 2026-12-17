@@ -1,4 +1,5 @@
 import 'package:hearth_app/domain/property.dart';
+import 'package:hearth_app/domain/property_value.dart';
 
 Property propertyFromJson(Map<String, Object?> json) {
   final name = json['name']! as String;
@@ -94,6 +95,20 @@ PropertyType _propertyType(Object? wireName) => switch (wireName) {
   'temperatureLastChanged' => .temperatureLastChanged,
   _ => .unknown,
 };
+
+PropertyValue propertyValueFromJson(Map<String, Object?> json) => switch (json['kind']) {
+  'boolean' => BooleanValue(json['value']! as bool),
+  'color' => _colorValue(json['xy']),
+  'dateTime' => DateTimeValue(DateTime.parse(json['value']! as String)),
+  'enum' => EnumValue(json['value']! as String),
+  'number' => NumberValue((json['value']! as num).toDouble()),
+  final kind => throw FormatException('Unknown property value kind "$kind"'),
+};
+
+ColorValue _colorValue(Object? json) {
+  final (:x, :y) = _coordinate(json);
+  return ColorValue(x: x, y: y);
+}
 
 ({double x, double y}) _coordinate(Object? json) {
   final map = json! as Map<String, Object?>;
