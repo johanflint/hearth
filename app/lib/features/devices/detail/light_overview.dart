@@ -2,10 +2,10 @@ import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/property_key.dart';
 import 'package:hearth_app/features/devices/date_time_extension.dart';
 import 'package:hearth_app/features/devices/detail/details_card.dart';
-import 'package:hearth_app/features/devices/detail/light_state.dart';
 import 'package:hearth_app/features/devices/detail/status_card.dart';
 import 'package:hearth_app/features/devices/detail/value_row.dart';
 import 'package:hearth_app/features/devices/light_color.dart';
+import 'package:hearth_app/features/devices/light_state.dart';
 import 'package:hearth_app/features/devices/property_extension.dart';
 import 'package:hearth_app/theme/dimensions.dart';
 import 'package:hearth_app/widgets/clock.dart';
@@ -20,8 +20,7 @@ class LightOverview extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final light = LightState.of(device);
-    final reachable = !device.isUnreachable;
-    final lit = light.isOn && reachable;
+    final lit = light.isOn && device.isReachable;
     final details = lit ? _details(light) : <Widget>[];
 
     return Column(
@@ -36,12 +35,12 @@ class LightOverview extends StatelessWidget {
               null => theme.colorScheme.primary,
             },
             lit: lit,
-            title: switch ((reachable, light.isOn)) {
+            title: switch ((device.isReachable, light.isOn)) {
               (false, _) => 'Unknown',
               (_, true) => 'On',
               _ => 'Off',
             },
-            subtitle: switch ((reachable, light.lastChanged)) {
+            subtitle: switch ((device.isReachable, light.lastChanged)) {
               (true, final at?) => 'Turned ${light.isOn ? 'on' : 'off'} ${at.timeAgo(now)}',
               _ => null,
             },

@@ -18,9 +18,8 @@ class SmartSwitchOverview extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final smartSwitch = SmartSwitchState.of(device);
-    final reachable = !device.isUnreachable;
-    final lit = reachable && smartSwitch.onCount > 0;
-    final details = reachable ? _details(smartSwitch) : <Widget>[];
+    final lit = device.isReachable && smartSwitch.onCount > 0;
+    final details = device.isReachable ? _details(smartSwitch) : <Widget>[];
 
     return Column(
       crossAxisAlignment: .stretch,
@@ -31,13 +30,13 @@ class SmartSwitchOverview extends StatelessWidget {
             icon: lit ? Icons.toggle_on_outlined : Icons.toggle_off_outlined,
             color: theme.colorScheme.primary,
             lit: lit,
-            title: switch ((reachable, smartSwitch.onCount)) {
+            title: switch ((device.isReachable, smartSwitch.onCount)) {
               (false, _) => 'Unknown',
               (_, 0) => 'Off',
               (_, final onCount) when onCount == smartSwitch.channels.length => 'On',
               (_, final onCount) => '$onCount of ${smartSwitch.channels.length} on',
             },
-            subtitle: switch ((reachable, smartSwitch.lastChanged)) {
+            subtitle: switch ((device.isReachable, smartSwitch.lastChanged)) {
               (true, SwitchChannel(:final number, :final isOn, lastChanged: final at?)) =>
                 '${smartSwitch.channels.length == 1 ? 'Turned' : 'Channel $number turned'} '
                     '${isOn ? 'on' : 'off'} ${at.timeAgo(now)}',

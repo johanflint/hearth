@@ -5,6 +5,7 @@ import 'package:hearth_app/domain/property_key.dart';
 import 'package:hearth_app/features/devices/connectivity_dot.dart';
 import 'package:hearth_app/features/devices/date_time_extension.dart';
 import 'package:hearth_app/features/devices/light_color.dart';
+import 'package:hearth_app/features/devices/light_state.dart';
 import 'package:hearth_app/features/devices/property_extension.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -51,20 +52,11 @@ DeviceRowModel summarize(Device device, {required DateTime now}) => switch (devi
 };
 
 DeviceRowModel _light(Device device) {
-  final isOn = device.property(PropertyKeys.on)?.value ?? false;
+  final light = LightState.of(device);
   final connectivity = device.connectivity;
-  final temperature = device.property(PropertyKeys.colorTemperature);
-  final color = device.property(PropertyKeys.color);
 
-  final kelvin = temperature?.value;
-  final showsColor = color != null && (kelvin == null || !isWhiteLight(color.x, color.y, kelvin));
-  final lampColor = showsColor ? xyToColor(color.x, color.y, gamut: color.gamut) : null;
-
-  final brightness = switch (device.property(PropertyKeys.brightness)) {
-    NumberProperty() && final brightness => brightness.format(atLeast: 1),
-    _ => null,
-  };
-  final label = _lightLabel(lampColor, kelvin);
+  final brightness = light.brightness?.format(atLeast: 1);
+  final label = _lightLabel(light.color, light.colorTemperature?.value);
   final details = [?brightness, ?label];
 
   return DeviceRowModel(
@@ -73,13 +65,13 @@ DeviceRowModel _light(Device device) {
     connectivity: connectivity,
     status:
         _warning(device) ??
-        switch ((isOn, details)) {
+        switch ((light.isOn, details)) {
           (false, _) => 'Off',
           (_, []) => 'On',
           _ => details.join(' · '),
         },
-    tint: lampColor,
-    lit: isOn && connectivity != .disconnected,
+    tint: light.color,
+    lit: light.isOn && device.isReachable,
   );
 }
 

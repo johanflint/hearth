@@ -18,8 +18,7 @@ class PresenceSensorOverview extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final presenceSensor = PresenceSensorState.of(device);
-    final reachable = !device.isUnreachable;
-    final details = reachable ? _details(presenceSensor) : <Widget>[];
+    final details = device.isReachable ? _details(presenceSensor) : <Widget>[];
 
     return Column(
       crossAxisAlignment: .stretch,
@@ -30,13 +29,13 @@ class PresenceSensorOverview extends StatelessWidget {
             icon: Icons.sensor_occupied_outlined,
             color: theme.colorScheme.primary,
             lit: false,
-            title: switch ((reachable, presenceSensor.occupiedCount)) {
+            title: switch ((device.isReachable, presenceSensor.occupiedCount)) {
               (false, _) => 'Unknown',
               (_, 0) => 'No presence',
               // The details card shows which zones
               (_, _) => 'Presence',
             },
-            subtitle: switch ((reachable, presenceSensor.lastChanged)) {
+            subtitle: switch ((device.isReachable, presenceSensor.lastChanged)) {
               (true, PresenceZone(:final number, :final isOccupied, lastChanged: final at?)) =>
                 switch ((presenceSensor.zones.length == 1, isOccupied)) {
                   (true, true) => 'Detected ${at.timeAgo(now)}',

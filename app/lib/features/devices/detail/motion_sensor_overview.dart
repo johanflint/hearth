@@ -19,8 +19,7 @@ class MotionSensorOverview extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final motionSensor = MotionSensorState.of(device);
-    final reachable = !device.isUnreachable;
-    final details = reachable ? _details(motionSensor) : <Widget>[];
+    final details = device.isReachable ? _details(motionSensor) : <Widget>[];
 
     return Column(
       crossAxisAlignment: .stretch,
@@ -28,18 +27,18 @@ class MotionSensorOverview extends StatelessWidget {
       children: [
         Clock(
           builder: (_, now) => StatusCard(
-            icon: reachable && motionSensor.motion == true
+            icon: device.isReachable && motionSensor.motion == true
                 ? Icons.directions_run_outlined
                 : Icons.directions_walk_outlined,
             color: theme.colorScheme.primary,
             lit: false,
-            title: switch ((reachable, motionSensor.motion)) {
+            title: switch ((device.isReachable, motionSensor.motion)) {
               (false, _) => 'Unknown',
               (_, true) => 'Motion',
               (_, false) => 'No motion',
               (_, null) => 'No reading',
             },
-            subtitle: switch ((reachable, motionSensor.motion, motionSensor.lastChanged)) {
+            subtitle: switch ((device.isReachable, motionSensor.motion, motionSensor.lastChanged)) {
               (true, true, final at?) => 'Detected ${at.timeAgo(now)}',
               (true, false, final at?) => 'Last motion ${at.timeAgo(now)}',
               _ => null,

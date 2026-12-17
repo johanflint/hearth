@@ -19,12 +19,11 @@ class RemoteOverview extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final remote = RemoteState.of(device);
-    final reachable = !device.isUnreachable;
 
     // The details show when each button was pressed, so the whole overview follows the clock
     return Clock(
       builder: (_, now) {
-        final details = reachable ? _details(remote, now) : <Widget>[];
+        final details = device.isReachable ? _details(remote, now) : <Widget>[];
 
         return Column(
           crossAxisAlignment: .stretch,
@@ -34,12 +33,12 @@ class RemoteOverview extends StatelessWidget {
               icon: Icons.settings_remote_outlined,
               color: theme.colorScheme.primary,
               lit: false,
-              title: switch ((reachable, remote.lastPressed)) {
+              title: switch ((device.isReachable, remote.lastPressed)) {
                 (false, _) => 'Unknown',
                 (_, _?) => 'Used',
                 (_, null) => 'Never used',
               },
-              subtitle: switch ((reachable, remote.lastPressed)) {
+              subtitle: switch ((device.isReachable, remote.lastPressed)) {
                 (true, RemoteButton(:final number, lastPressed: final at?)) =>
                   'Button $number pressed ${at.timeAgo(now)}',
                 _ => null,

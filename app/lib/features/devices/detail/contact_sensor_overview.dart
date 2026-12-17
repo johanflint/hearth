@@ -19,7 +19,7 @@ class ContactSensorOverview extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final contactSensor = ContactSensorState.of(device);
-    final reachable = !device.isUnreachable;
+    final reachable = device.isReachable;
     final details = reachable ? _details(contactSensor) : <Widget>[];
 
     return Column(
