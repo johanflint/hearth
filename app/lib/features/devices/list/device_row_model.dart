@@ -2,6 +2,7 @@ import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/property.dart';
 import 'package:hearth_app/domain/property_key.dart';
 import 'package:hearth_app/features/devices/connectivity_dot.dart';
+import 'package:hearth_app/features/devices/contact_sensor_state.dart';
 import 'package:hearth_app/features/devices/date_time_extension.dart';
 import 'package:hearth_app/features/devices/light_color.dart';
 import 'package:hearth_app/features/devices/light_state.dart';
@@ -122,12 +123,10 @@ DeviceRowModel _remote(Device device, DateTime now) {
 }
 
 DeviceRowModel _contactSensor(Device device, DateTime now) {
+  final contactSensor = ContactSensorState.of(device);
   final connectivity = device.connectivity;
-  final contact = connectivity == .disconnected
-      ? null
-      : device.property(PropertyKeys.contactSensor)?.value;
-  final lastUsed = device.property(PropertyKeys.contactSensorLastChanged)?.value;
-  final since = _since(lastUsed, now);
+  final contact = device.isReachable ? contactSensor.contact : null;
+  final since = _since(contactSensor.lastChanged, now);
 
   return DeviceRowModel(
     icon: Icons.door_front_door_outlined,

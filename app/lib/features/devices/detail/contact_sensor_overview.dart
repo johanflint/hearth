@@ -1,7 +1,7 @@
 import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/property_key.dart';
+import 'package:hearth_app/features/devices/contact_sensor_state.dart';
 import 'package:hearth_app/features/devices/date_time_extension.dart';
-import 'package:hearth_app/features/devices/detail/contact_sensor_state.dart';
 import 'package:hearth_app/features/devices/detail/details_card.dart';
 import 'package:hearth_app/features/devices/detail/status_card.dart';
 import 'package:hearth_app/features/devices/detail/value_row.dart';
