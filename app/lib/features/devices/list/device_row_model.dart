@@ -1,4 +1,3 @@
-import 'package:collection/collection.dart';
 import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/property.dart';
 import 'package:hearth_app/domain/property_key.dart';
@@ -8,6 +7,7 @@ import 'package:hearth_app/features/devices/light_color.dart';
 import 'package:hearth_app/features/devices/light_state.dart';
 import 'package:hearth_app/features/devices/motion_sensor_state.dart';
 import 'package:hearth_app/features/devices/property_extension.dart';
+import 'package:hearth_app/features/devices/remote_state.dart';
 import 'package:material_ui/material_ui.dart';
 
 @immutable
@@ -105,13 +105,8 @@ DeviceRowModel _motionSensor(Device device, DateTime now) {
 }
 
 DeviceRowModel _remote(Device device, DateTime now) {
+  final remote = RemoteState.of(device);
   final connectivity = device.connectivity;
-  final lastUsed = device.properties.values
-      .where((p) => p.type == .buttonLastChanged)
-      .whereType<DateTimeProperty>()
-      .map((p) => p.value)
-      .nonNulls
-      .maxOrNull;
 
   return DeviceRowModel(
     icon: Icons.settings_remote_outlined,
@@ -119,8 +114,8 @@ DeviceRowModel _remote(Device device, DateTime now) {
     connectivity: connectivity,
     status:
         _warning(device) ??
-        switch (lastUsed) {
-          (final used?) => 'Used · ${used.timeAgo(now)}',
+        switch (remote.lastPressed?.lastPressed) {
+          final used? => 'Used · ${used.timeAgo(now)}',
           _ => 'Never used',
         },
   );
