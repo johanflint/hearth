@@ -1,7 +1,7 @@
-use crate::api::devices::color_view::{CartesianCoordinateView, GamutView};
-use crate::api::devices::number_view::NumberView;
+use crate::api::color_view::{CartesianCoordinateView, GamutView};
 use crate::api::devices::property_type_view::PropertyTypeView;
 use crate::api::devices::unit_view::UnitView;
+use crate::api::number_view::NumberView;
 use crate::domain::property::{
     BooleanProperty, ColorProperty, DateTimeProperty, EnumProperty, NumberProperty, Property, ValueKind,
 };
