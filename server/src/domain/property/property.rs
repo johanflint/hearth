@@ -1,3 +1,4 @@
+use crate::domain::property::property_value::PropertyValue;
 use chrono::{DateTime, Utc};
 use std::any::Any;
 use std::fmt;
@@ -17,6 +18,8 @@ pub trait Property: Debug + Send + Sync {
     fn set_changed_at(&mut self, at: DateTime<Utc>);
     fn external_id(&self) -> Option<&str>;
 
+    /// Returns the value of the property, or None when it has none
+    fn property_value(&self) -> Option<PropertyValue>;
     /// Returns a string representation of the value of the property
     fn value_string(&self) -> String;
 
@@ -114,6 +117,7 @@ pub enum PropertyError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::Number;
     use crate::domain::property::{
         BooleanProperty, CartesianCoordinate, ColorProperty, DateTimeProperty, EnumProperty, NumberProperty,
     };
@@ -137,5 +141,22 @@ mod tests {
     #[case::number(Box::new(NumberProperty::builder("brightness".to_string(), PropertyType::Brightness, false).build()), ValueKind::Number)]
     fn property_value_kind_matches_its_value(#[case] property: Box<dyn Property>, #[case] expected: ValueKind) {
         assert_eq!(property.value_kind(), expected);
+    }
+
+    #[rstest]
+    #[case::boolean(Box::new(BooleanProperty::new("on".to_string(), PropertyType::On, false, None, true)), Some(PropertyValue::Boolean(true)))]
+    #[case::color(Box::new(ColorProperty::new("color".to_string(), PropertyType::Color, false, None, CartesianCoordinate::new(0.3, 0.4), None)), Some(PropertyValue::Color(CartesianCoordinate::new(0.3, 0.4))))]
+    #[case::datetime(Box::new(DateTimeProperty::new("motion_last_changed".to_string(), PropertyType::MotionLastChanged, true, None, Some(changed_at()))), Some(PropertyValue::DateTime(changed_at())))]
+    #[case::datetime_without_value(Box::new(DateTimeProperty::new("motion_last_changed".to_string(), PropertyType::MotionLastChanged, true, None, None)), None)]
+    #[case::enumeration(Box::new(EnumProperty::new("button".to_string(), PropertyType::Button, true, None, Some("pressed".to_string()), vec!["pressed".to_string()]).unwrap()), Some(PropertyValue::Enum("pressed".to_string())))]
+    #[case::enumeration_without_value(Box::new(EnumProperty::new("button".to_string(), PropertyType::Button, true, None, None, vec!["pressed".to_string()]).unwrap()), None)]
+    #[case::number(Box::new(NumberProperty::builder("brightness".to_string(), PropertyType::Brightness, false).float(Some(21.5), None, None).build()), Some(PropertyValue::Number(Number::Float(21.5))))]
+    #[case::number_without_value(Box::new(NumberProperty::builder("brightness".to_string(), PropertyType::Brightness, false).float(None, None, None).build()), None)]
+    fn property_value_returns_its_value(#[case] property: Box<dyn Property>, #[case] expected: Option<PropertyValue>) {
+        assert_eq!(property.property_value(), expected);
+    }
+
+    fn changed_at() -> DateTime<Utc> {
+        "2026-12-18T19:00:00Z".parse().unwrap()
     }
 }

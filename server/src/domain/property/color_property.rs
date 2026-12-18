@@ -1,5 +1,5 @@
 use crate::domain::property::property::ValueKind;
-use crate::domain::property::{Property, PropertyError, PropertyType};
+use crate::domain::property::{Property, PropertyError, PropertyType, PropertyValue};
 use chrono::{DateTime, Utc};
 use ordered_float::OrderedFloat;
 use std::any::Any;
@@ -75,6 +75,10 @@ impl Property for ColorProperty {
 
     fn external_id(&self) -> Option<&str> {
         self.external_id.as_deref()
+    }
+
+    fn property_value(&self) -> Option<PropertyValue> {
+        Some(PropertyValue::Color(self.xy.clone()))
     }
 
     fn value_string(&self) -> String {
