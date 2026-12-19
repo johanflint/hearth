@@ -23,7 +23,30 @@ const device = Device(
   productName: 'Hue color lamp',
   name: 'Desk lamp',
   claimable: false,
-  properties: {'on': BooleanProperty(name: 'on', type: .on, readonly: false, value: true)},
+  properties: {
+    'on': BooleanProperty(name: 'on', type: .on, readonly: false, value: true),
+    'brightness': NumberProperty(
+      name: 'brightness',
+      type: .brightness,
+      readonly: false,
+      unit: .percentage,
+      value: 80,
+    ),
+  },
+);
+
+PropertyChangedEvent changedNumber(
+  String propertyName, {
+  required double from,
+  required double to,
+}) => PropertyChangedEvent(
+  id: 1,
+  at: DateTime(2026, 12, 18, 9),
+  deviceId: device.id,
+  propertyName: propertyName,
+  oldValue: NumberValue(from),
+  newValue: NumberValue(to),
+  initiatedBy: .external,
 );
 
 PropertyChangedEvent changed(int id, DateTime at, {bool? from, required bool to}) =>
@@ -96,18 +119,16 @@ void main() {
       expect(find.text('true'), findsOneWidget);
     });
 
-    testWidgets('shows whole numbers without decimals', (tester) async {
-      await pumpTab(tester, [
-        PropertyChangedEvent(
-          id: 1,
-          at: DateTime(2026, 12, 18, 9),
-          deviceId: device.id,
-          propertyName: 'brightness',
-          oldValue: const NumberValue(40),
-          newValue: const NumberValue(80.5),
-          initiatedBy: .external,
-        ),
-      ]);
+    testWidgets('shows a number with the unit of its property, to at most two decimals', (
+      tester,
+    ) async {
+      await pumpTab(tester, [changedNumber('brightness', from: 40, to: 80.456)]);
+
+      expect(find.text('40% → 80.46%'), findsOneWidget);
+    });
+
+    testWidgets('shows a bare number for a property the device no longer has', (tester) async {
+      await pumpTab(tester, [changedNumber('removed', from: 40, to: 80.5)]);
 
       expect(find.text('40 → 80.5'), findsOneWidget);
     });

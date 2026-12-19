@@ -8,6 +8,7 @@ import 'package:hearth_app/features/devices/detail/device_events_bloc.dart';
 import 'package:hearth_app/features/devices/empty_state.dart';
 import 'package:hearth_app/features/devices/icon_tile.dart';
 import 'package:hearth_app/features/devices/placeholder_card.dart';
+import 'package:hearth_app/features/devices/property_extension.dart';
 import 'package:hearth_app/theme/dimensions.dart';
 import 'package:hearth_app/theme/hearth_colors.dart';
 import 'package:hearth_app/widgets/clock.dart';
@@ -158,7 +159,7 @@ class _EventTile extends StatelessWidget {
         iconSize: 20,
       ),
       title: Text(_title(event), maxLines: 1, overflow: .ellipsis),
-      subtitle: Text(_subtitle(context, event), maxLines: 2, overflow: .ellipsis),
+      subtitle: Text(_subtitle(context, event, property), maxLines: 2, overflow: .ellipsis),
       trailing: Text(
         _time(context, event.at),
         style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
@@ -219,20 +220,25 @@ String _title(LogEvent event) => switch (event) {
   FlowFailedEvent(:final flowId) => 'Flow "$flowId" failed',
 };
 
-String _subtitle(BuildContext context, LogEvent event) => switch (event) {
-  PropertyChangedEvent(oldValue: null, :final newValue) => _value(context, newValue),
+String _subtitle(BuildContext context, LogEvent event, Property? property) => switch (event) {
+  PropertyChangedEvent(oldValue: null, :final newValue) => _value(context, newValue, property),
   PropertyChangedEvent(:final oldValue?, :final newValue) =>
-    '${_value(context, oldValue)} → ${_value(context, newValue)}',
+    '${_value(context, oldValue, property)} → ${_value(context, newValue, property)}',
   CommandFailedEvent(:final detail) || FlowFailedEvent(:final detail) => detail,
 };
 
-String _value(BuildContext context, PropertyValue? value) => switch (value) {
+String _value(BuildContext context, PropertyValue? value, Property? property) => switch (value) {
   BooleanValue(:final value) => '$value',
   ColorValue(:final x, :final y) => '${x.toStringAsFixed(3)}, ${y.toStringAsFixed(3)}',
   DateTimeValue(:final value) => _time(context, value),
   EnumValue(:final value) => value,
-  NumberValue(:final value) => '${value == value.truncateToDouble() ? value.toInt() : value}',
+  final NumberValue number => number.format(_unit(property), decimals: 2),
   null => 'none',
+};
+
+Unit _unit(Property? property) => switch (property) {
+  NumberProperty(:final unit) => unit,
+  _ => .none,
 };
 
 String _time(BuildContext context, DateTime at) =>
