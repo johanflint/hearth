@@ -5,6 +5,9 @@ import 'package:hearth_app/domain/log_event.dart';
 import 'package:hearth_app/domain/property.dart';
 import 'package:hearth_app/domain/property_value.dart';
 import 'package:hearth_app/features/devices/detail/device_events_bloc.dart';
+import 'package:hearth_app/features/devices/detail/event_log_filter.dart';
+import 'package:hearth_app/features/devices/detail/event_log_filter_bar.dart';
+import 'package:hearth_app/features/devices/detail/event_log_filter_cubit.dart';
 import 'package:hearth_app/features/devices/empty_state.dart';
 import 'package:hearth_app/features/devices/icon_tile.dart';
 import 'package:hearth_app/features/devices/placeholder_card.dart';
@@ -22,9 +25,15 @@ class EventsTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return BlocProvider(
-      create: (context) =>
-          DeviceEventsBloc(context.read(), deviceId: device.id)..add(const DeviceEventsStarted()),
+    return MultiBlocProvider(
+      providers: [
+        BlocProvider(
+          create: (context) =>
+              DeviceEventsBloc(context.read(), deviceId: device.id)
+                ..add(const DeviceEventsStarted()),
+        ),
+        BlocProvider(create: (_) => EventLogFilterCubit(const EventLogFilterState())),
+      ],
       child: _EventLog(device: device),
     );
   }
@@ -62,15 +71,16 @@ class _EventLog extends StatelessWidget {
       };
     }
 
+    final EventLogFilterState(:type) = context.watch<EventLogFilterCubit>().state;
+    final visible = visibleEvents(state.events, effectiveFilter(type, countsFor(state.events)));
     return Clock(
       builder: (context, now) => Column(
         crossAxisAlignment: .stretch,
         spacing: Spacing.xl,
         children: [
+          const _Filters(),
           for (final MapEntry(key: day, value: events)
-              in state.events
-                  .groupListsBy((event) => DateUtils.dateOnly(event.at.toLocal()))
-                  .entries)
+              in visible.groupListsBy((event) => DateUtils.dateOnly(event.at.toLocal())).entries)
             Section(
               title: _dayLabel(context, day, now),
               child: Card(
@@ -123,6 +133,25 @@ class _EventLog extends StatelessWidget {
       ),
       .initial || .loaded => null,
     };
+  }
+}
+
+class _Filters extends StatelessWidget {
+  const _Filters();
+
+  @override
+  Widget build(BuildContext context) {
+    final events = context.select((DeviceEventsBloc bloc) => bloc.state.events);
+    final EventLogFilterState(:type) = context.watch<EventLogFilterCubit>().state;
+    final counts = countsFor(events);
+    final selected = effectiveFilter(type, counts);
+
+    return EventLogFilterBar(
+      filters: availableFilters(counts),
+      counts: counts,
+      selected: selected,
+      onSelected: context.read<EventLogFilterCubit>().select,
+    );
   }
 }
 
