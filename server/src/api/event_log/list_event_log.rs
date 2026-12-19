@@ -107,12 +107,12 @@ mod tests {
     async fn insert_five_events(database: &Database) {
         execute(
             database,
-            "INSERT INTO events (id, at, kind, device_id, property_id, new_value, initiated_by) VALUES
-                (1, '2026-12-07T21:00:01+00:00', 'property_changed', 'lamp', 'on', 'true', 'device'),
-                (2, '2026-12-07T21:00:02+00:00', 'property_changed', 'lamp', 'on', 'false', 'device'),
-                (3, '2026-12-07T21:00:03+00:00', 'property_changed', 'lamp', 'on', 'true', 'device'),
-                (4, '2026-12-07T21:00:04+00:00', 'property_changed', 'lamp', 'on', 'false', 'device'),
-                (5, '2026-12-07T21:00:05+00:00', 'property_changed', 'lamp', 'on', 'true', 'device');",
+            "INSERT INTO events (id, at, kind, device_id, property_id, initiated_by) VALUES
+                (1, '2026-12-07T21:00:01+00:00', 'property_changed', 'lamp', 'on', 'device'),
+                (2, '2026-12-07T21:00:02+00:00', 'property_changed', 'lamp', 'on', 'device'),
+                (3, '2026-12-07T21:00:03+00:00', 'property_changed', 'lamp', 'on', 'device'),
+                (4, '2026-12-07T21:00:04+00:00', 'property_changed', 'lamp', 'on', 'device'),
+                (5, '2026-12-07T21:00:05+00:00', 'property_changed', 'lamp', 'on', 'device');",
         )
         .await;
     }
@@ -121,13 +121,13 @@ mod tests {
     async fn insert_events_of_every_kind(database: &Database) {
         execute(
             database,
-            "INSERT INTO events (id, at, kind, device_id, property_id, new_value, initiated_by)
-             VALUES (1, '2026-12-07T21:00:01+00:00', 'property_changed', 'lamp', 'on', 'true', 'device');
+            "INSERT INTO events (id, at, kind, device_id, property_id, initiated_by)
+             VALUES (1, '2026-12-07T21:00:01+00:00', 'property_changed', 'lamp', 'on', 'device');
              INSERT INTO events (id, at, kind, device_id, initiated_by, dispatch_id, integration, reason, detail)
              VALUES (2, '2026-12-07T21:00:02+00:00', 'command_failed', 'lamp', 'hearth',
                      '01939e6a-0000-7000-8000-000000000000', 'hue', 'timeout', 'no answer');
-             INSERT INTO events (id, at, kind, device_id, property_id, new_value, initiated_by)
-             VALUES (3, '2026-12-07T21:00:03+00:00', 'property_changed', 'sensor', 'motion', 'true', 'device');
+             INSERT INTO events (id, at, kind, device_id, property_id, initiated_by)
+             VALUES (3, '2026-12-07T21:00:03+00:00', 'property_changed', 'sensor', 'motion', 'device');
              INSERT INTO events (id, at, kind, device_id, property_id, initiated_by, flow_id, triggered_by, detail)
              VALUES (4, '2026-12-07T21:00:04+00:00', 'flow_failed', 'lamp', 'on', 'hearth', 'night', 'store_change',
                      'broken');
@@ -153,30 +153,33 @@ mod tests {
 
     #[rstest]
     #[case::property_changed_by_hearth(
-        "INSERT INTO events (id, at, kind, device_id, property_id, old_value, new_value, initiated_by, dispatch_id)
-         VALUES (1, '2026-12-07T21:00:00+00:00', 'property_changed', 'lamp', 'on', 'false', 'true', 'hearth',
-                 '01939e6a-0000-7000-8000-000000000000');",
+        r#"INSERT INTO events (id, at, kind, device_id, property_id, old_value, new_value, initiated_by, dispatch_id)
+           VALUES (1, '2026-12-07T21:00:00+00:00', 'property_changed', 'lamp', 'on',
+                   '{"kind":"boolean","value":false}', '{"kind":"boolean","value":true}', 'hearth',
+                   '01939e6a-0000-7000-8000-000000000000');"#,
         json!({
-            "id": 1, "at": "2026-12-07T21:00:00Z", "type": "propertyChanged",
-            "deviceId": "lamp", "propertyId": "on", "oldValue": "false", "newValue": "true",
+            "id": 1, "at": "2026-12-07T21:00:00Z", "type": "propertyChanged", "deviceId": "lamp", "propertyId": "on",
+            "oldValue": { "kind": "boolean", "value": false }, "newValue": { "kind": "boolean", "value": true },
             "initiatedBy": { "type": "hearth", "dispatchId": "01939e6a-0000-7000-8000-000000000000" }
         })
     )]
     #[case::property_changed_externally(
-        "INSERT INTO events (id, at, kind, device_id, property_id, new_value, initiated_by)
-         VALUES (1, '2026-12-07T21:00:00+00:00', 'property_changed', 'lamp', 'on', 'true', 'external');",
+        r#"INSERT INTO events (id, at, kind, device_id, property_id, new_value, initiated_by)
+           VALUES (1, '2026-12-07T21:00:00+00:00', 'property_changed', 'lamp', 'on',
+                   '{"kind":"boolean","value":true}', 'external');"#,
         json!({
-            "id": 1, "at": "2026-12-07T21:00:00Z", "type": "propertyChanged",
-            "deviceId": "lamp", "propertyId": "on", "oldValue": null, "newValue": "true",
+            "id": 1, "at": "2026-12-07T21:00:00Z", "type": "propertyChanged", "deviceId": "lamp", "propertyId": "on",
+            "oldValue": null, "newValue": { "kind": "boolean", "value": true },
             "initiatedBy": { "type": "external" }
         })
     )]
     #[case::property_changed_by_the_device(
-        "INSERT INTO events (id, at, kind, device_id, property_id, old_value, new_value, initiated_by)
-         VALUES (1, '2026-12-07T21:00:00+00:00', 'property_changed', 'lamp', 'on', 'false', 'true', 'device');",
+        r#"INSERT INTO events (id, at, kind, device_id, property_id, old_value, new_value, initiated_by)
+           VALUES (1, '2026-12-07T21:00:00+00:00', 'property_changed', 'lamp', 'on',
+                   '{"kind":"boolean","value":false}', '{"kind":"boolean","value":true}', 'device');"#,
         json!({
-            "id": 1, "at": "2026-12-07T21:00:00Z", "type": "propertyChanged",
-            "deviceId": "lamp", "propertyId": "on", "oldValue": "false", "newValue": "true",
+            "id": 1, "at": "2026-12-07T21:00:00Z", "type": "propertyChanged", "deviceId": "lamp", "propertyId": "on",
+            "oldValue": { "kind": "boolean", "value": false }, "newValue": { "kind": "boolean", "value": true },
             "initiatedBy": { "type": "device" }
         })
     )]
@@ -233,6 +236,31 @@ mod tests {
 
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(body_json(response).await, json!({ "events": [expected], "nextBefore": null }));
+    }
+
+    #[rstest]
+    #[case::boolean(r#"{"kind":"boolean","value":true}"#, json!({ "kind": "boolean", "value": true }))]
+    #[case::color(r#"{"kind":"color","x":0.3,"y":0.4}"#, json!({ "kind": "color", "xy": { "x": 0.3, "y": 0.4 } }))]
+    #[case::datetime(
+        r#"{"kind":"dateTime","value":"2026-12-07T21:00:00Z"}"#,
+        json!({ "kind": "dateTime", "value": "2026-12-07T21:00:00Z" })
+    )]
+    #[case::enumeration(r#"{"kind":"enum","value":"pressed"}"#, json!({ "kind": "enum", "value": "pressed" }))]
+    #[case::whole_number(r#"{"kind":"number","value":17}"#, json!({ "kind": "number", "value": 17 }))]
+    #[case::negative_number(r#"{"kind":"number","value":-17}"#, json!({ "kind": "number", "value": -17 }))]
+    #[case::fractional_number(r#"{"kind":"number","value":17.5}"#, json!({ "kind": "number", "value": 17.5 }))]
+    #[tokio::test]
+    async fn list_event_log_returns_the_value_of_a_property_change(#[case] stored: &str, #[case] expected: Value) {
+        let (state, event_log_database) = create_state_with_event_log();
+        let sql = format!(
+            "INSERT INTO events (at, kind, device_id, property_id, new_value, initiated_by)
+             VALUES ('2026-12-07T21:00:00+00:00', 'property_changed', 'lamp', 'on', '{stored}', 'device');"
+        );
+        execute(&event_log_database, &sql).await;
+
+        let response = call_list_event_log(state, "").await;
+
+        assert_eq!(body_json(response).await["events"][0]["newValue"], expected);
     }
 
     #[rstest]

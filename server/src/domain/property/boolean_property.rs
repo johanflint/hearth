@@ -1,5 +1,5 @@
 use crate::domain::property::property::ValueKind;
-use crate::domain::property::{Property, PropertyError, PropertyType};
+use crate::domain::property::{Property, PropertyError, PropertyType, PropertyValue};
 use chrono::{DateTime, Utc};
 use std::any::Any;
 
@@ -63,6 +63,10 @@ impl Property for BooleanProperty {
 
     fn external_id(&self) -> Option<&str> {
         self.external_id.as_deref()
+    }
+
+    fn property_value(&self) -> Option<PropertyValue> {
+        Some(PropertyValue::Boolean(self.value))
     }
 
     fn value_string(&self) -> String {

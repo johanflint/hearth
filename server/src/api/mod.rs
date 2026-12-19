@@ -1,5 +1,6 @@
 mod attention;
 mod auth;
+mod color_view;
 mod devices;
 mod error;
 mod event_log;
@@ -7,6 +8,7 @@ mod flows;
 mod groups;
 mod health;
 mod metrics;
+mod number_view;
 mod owner_view;
 mod parse_request;
 mod presets;

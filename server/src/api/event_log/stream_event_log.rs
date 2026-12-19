@@ -97,6 +97,7 @@ mod tests {
     use super::*;
     use crate::api::event_log::router;
     use crate::api::test_support::{body_json, create_state_with_event_log, create_state_with_event_log_writer};
+    use crate::domain::property::PropertyValue;
     use crate::domain::{DispatchId, FailureReason, InitiatedBy};
     use crate::event_log::{self, EventLogMessage, EventLogSender};
     use crate::flow_engine::FlowTrigger;
@@ -124,8 +125,8 @@ mod tests {
             at: DateTime::parse_from_rfc3339("2026-12-07T21:00:00Z").unwrap().to_utc(),
             device_id: device_id.to_string(),
             property_id: "on".to_string(),
-            old_value: Some("false".to_string()),
-            new_value: "true".to_string(),
+            old_value: Some(PropertyValue::Boolean(false)),
+            new_value: Some(PropertyValue::Boolean(true)),
             initiated_by: InitiatedBy::Device,
         }
     }
@@ -191,8 +192,8 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.headers()["content-type"], "text/event-stream");
         let expected = json!({
-            "id": 1, "at": "2026-12-07T21:00:00Z", "type": "propertyChanged",
-            "deviceId": "lamp", "propertyId": "on", "oldValue": "false", "newValue": "true",
+            "id": 1, "at": "2026-12-07T21:00:00Z", "type": "propertyChanged", "deviceId": "lamp", "propertyId": "on",
+            "oldValue": { "kind": "boolean", "value": false }, "newValue": { "kind": "boolean", "value": true },
             "initiatedBy": { "type": "device" }
         });
         assert_eq!(next_events(&mut response, 1).await, vec![(1, expected)]);

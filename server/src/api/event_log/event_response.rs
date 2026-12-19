@@ -1,3 +1,6 @@
+use crate::api::color_view::CartesianCoordinateView;
+use crate::api::number_view::NumberView;
+use crate::domain::property::PropertyValue;
 use crate::domain::{FailureReason, InitiatedBy};
 use crate::repositories::{ChangedProperty, StoredEvent, StoredEventKind, StoredTrigger};
 use chrono::{DateTime, Utc};
@@ -17,8 +20,8 @@ enum EventView {
     PropertyChanged {
         device_id: String,
         property_id: String,
-        old_value: Option<String>,
-        new_value: String,
+        old_value: Option<EventValueView>,
+        new_value: Option<EventValueView>,
         initiated_by: InitiatedByView,
     },
     CommandFailed {
@@ -33,6 +36,16 @@ enum EventView {
         trigger: TriggerView,
         detail: String,
     },
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum EventValueView {
+    Boolean { value: bool },
+    Color { xy: CartesianCoordinateView },
+    DateTime { value: DateTime<Utc> },
+    Enum { value: String },
+    Number { value: NumberView },
 }
 
 #[derive(Debug, Serialize)]
@@ -80,8 +93,8 @@ impl From<StoredEventKind> for EventView {
                 EventView::PropertyChanged {
                     device_id,
                     property_id,
-                    old_value,
-                    new_value,
+                    old_value: old_value.map(Into::into),
+                    new_value: new_value.map(Into::into),
                     initiated_by: initiated_by.into(),
                 }
             }
@@ -97,6 +110,18 @@ impl From<StoredEventKind> for EventView {
             StoredEventKind::FlowFailed { flow_id, trigger, detail } => {
                 EventView::FlowFailed { flow_id, trigger: trigger.into(), detail }
             }
+        }
+    }
+}
+
+impl From<PropertyValue> for EventValueView {
+    fn from(value: PropertyValue) -> Self {
+        match value {
+            PropertyValue::Boolean(value) => EventValueView::Boolean { value },
+            PropertyValue::Color(xy) => EventValueView::Color { xy: (&xy).into() },
+            PropertyValue::DateTime(value) => EventValueView::DateTime { value },
+            PropertyValue::Enum(value) => EventValueView::Enum { value },
+            PropertyValue::Number(value) => EventValueView::Number { value: value.into() },
         }
     }
 }

@@ -1,5 +1,7 @@
 use crate::database::{Database, DatabaseError};
+use crate::domain::property::PropertyValue;
 use crate::domain::{DispatchId, FailureReason, InitiatedBy};
+use crate::event_log::StoredValue;
 use crate::flow_engine::FlowTrigger;
 use chrono::{DateTime, TimeDelta, Utc};
 use rusqlite::{Connection, params};
@@ -28,8 +30,8 @@ pub enum EventLogMessage {
         at: DateTime<Utc>,
         device_id: DeviceId,
         property_id: PropertyId,
-        old_value: Option<String>,
-        new_value: String,
+        old_value: Option<PropertyValue>,
+        new_value: Option<PropertyValue>,
         initiated_by: InitiatedBy,
     },
     CommandFailed {
@@ -115,6 +117,8 @@ fn write(conn: &mut Connection, message: EventLogMessage) -> Result<Option<i64>,
                 InitiatedBy::External => ("external", None),
                 InitiatedBy::Device => ("device", None),
             };
+            let old_value = old_value.map(|value| serde_json::to_string(&StoredValue::from(value))).transpose()?;
+            let new_value = new_value.map(|value| serde_json::to_string(&StoredValue::from(value))).transpose()?;
             conn.execute(
                 "INSERT INTO events (at, kind, device_id, property_id, old_value, new_value, initiated_by, dispatch_id)
                  VALUES (?1, 'property_changed', ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -192,7 +196,7 @@ pub const MIGRATIONS: &[&str] = &[
         kind TEXT NOT NULL,              -- property_changed, command_failed, flow_failed
         device_id TEXT,
         property_id TEXT,
-        old_value TEXT, new_value TEXT,  -- display values
+        old_value TEXT, new_value TEXT,  -- JSON: StoredValue
         initiated_by TEXT NOT NULL,      -- hearth, external, device
         dispatch_id TEXT,                -- no FK: the dispatch may have been dropped
         integration TEXT,                -- the integration that failed the command
@@ -213,6 +217,8 @@ pub const MIGRATIONS: &[&str] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::Number;
+    use crate::domain::property::CartesianCoordinate;
     use crate::repositories::{
         ChangedProperty, EventFilter, EventLogRepository, StoredEvent, StoredEventKind, StoredTrigger,
     };
@@ -221,15 +227,15 @@ mod tests {
     use rstest::rstest;
     use std::path::Path;
 
-    type EventRow = (String, String, String, String, Option<String>, String, String, Option<String>);
+    type EventRow = (String, String, String, String, Option<String>, Option<String>, String, Option<String>);
 
     fn property_changed(initiated_by: InitiatedBy) -> EventLogMessage {
         EventLogMessage::PropertyChanged {
             at: DateTime::parse_from_rfc3339("2026-01-02T03:04:05Z").unwrap().to_utc(),
             device_id: "device_id".to_string(),
             property_id: "on".to_string(),
-            old_value: Some("false".to_string()),
-            new_value: "true".to_string(),
+            old_value: Some(PropertyValue::Boolean(false)),
+            new_value: Some(PropertyValue::Boolean(true)),
             initiated_by,
         }
     }
@@ -320,8 +326,8 @@ mod tests {
                 "property_changed".to_string(),
                 "device_id".to_string(),
                 "on".to_string(),
-                Some("false".to_string()),
-                "true".to_string(),
+                Some(r#"{"kind":"boolean","value":false}"#.to_string()),
+                Some(r#"{"kind":"boolean","value":true}"#.to_string()),
                 "hearth".to_string(),
                 Some(dispatch_id.to_string()),
             )
@@ -502,8 +508,8 @@ mod tests {
         StoredEventKind::PropertyChanged {
             device_id: "device_id".to_string(),
             property_id: "on".to_string(),
-            old_value: Some("false".to_string()),
-            new_value: "true".to_string(),
+            old_value: Some(PropertyValue::Boolean(false)),
+            new_value: Some(PropertyValue::Boolean(true)),
             initiated_by,
         }
     }
@@ -581,6 +587,40 @@ mod tests {
         assert_eq!(events, vec![StoredEvent { id: 1, at: at("2026-01-02T03:04:05Z"), kind: expected }]);
     }
 
+    #[rstest]
+    #[case::no_value(None)]
+    #[case::boolean(Some(PropertyValue::Boolean(true)))]
+    #[case::color(Some(PropertyValue::Color(CartesianCoordinate::new(0.3, 0.4))))]
+    #[case::datetime(Some(PropertyValue::DateTime(at("2026-01-02T03:04:05Z"))))]
+    #[case::enumeration(Some(PropertyValue::Enum("pressed".to_string())))]
+    #[case::whole_number(Some(PropertyValue::Number(Number::PositiveInt(17))))]
+    #[case::negative_number(Some(PropertyValue::Number(Number::NegativeInt(-17))))]
+    #[case::fractional_number(Some(PropertyValue::Number(Number::Float(17.5))))]
+    #[tokio::test]
+    async fn write_stores_every_kind_of_value_the_repository_reads_back(#[case] value: Option<PropertyValue>) {
+        let database = Database::open(Path::new(":memory:"), MIGRATIONS).unwrap();
+        let message = EventLogMessage::PropertyChanged {
+            at: at("2026-01-02T03:04:05Z"),
+            device_id: "device_id".to_string(),
+            property_id: "property_id".to_string(),
+            old_value: value.clone(),
+            new_value: value.clone(),
+            initiated_by: InitiatedBy::Device,
+        };
+        database.call(move |conn| write(conn, message)).await.unwrap();
+
+        let events = EventLogRepository::new(database).list_after(0, 10, &EventFilter::default()).await.unwrap();
+
+        let expected = StoredEventKind::PropertyChanged {
+            device_id: "device_id".to_string(),
+            property_id: "property_id".to_string(),
+            old_value: value.clone(),
+            new_value: value,
+            initiated_by: InitiatedBy::Device,
+        };
+        assert_eq!(events, vec![StoredEvent { id: 1, at: at("2026-01-02T03:04:05Z"), kind: expected }]);
+    }
+
     fn at(rfc3339: &str) -> DateTime<Utc> {
         DateTime::parse_from_rfc3339(rfc3339).unwrap().to_utc()
     }
@@ -608,7 +648,7 @@ mod tests {
                             device_id: "device_id".to_string(),
                             property_id: "on".to_string(),
                             old_value: None,
-                            new_value: "true".to_string(),
+                            new_value: Some(PropertyValue::Boolean(true)),
                             initiated_by: InitiatedBy::Device,
                         },
                     )?;
