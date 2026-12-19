@@ -720,7 +720,7 @@ void main() {
         'Connected, waiting for events',
         'Received a snapshot with 1 devices',
         'light-1 changed on',
-        'Disconnected',
+        'Disconnected from http://hearth.local:8080/api/devices/events',
       ]);
       expect(records.any((r) => r.message.contains('secret')), isFalse);
     });

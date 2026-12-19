@@ -172,7 +172,7 @@ final class HearthClient {
     try {
       yield* lines.transform(serverSentEvents());
     } finally {
-      _log.info('Disconnected');
+      _log.info('Disconnected from $url');
     }
   }
 
