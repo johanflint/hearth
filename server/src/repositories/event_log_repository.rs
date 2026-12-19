@@ -1,5 +1,7 @@
 use crate::database::{Database, DatabaseError};
+use crate::domain::property::PropertyValue;
 use crate::domain::{DispatchId, FailureReason, InitiatedBy};
+use crate::event_log::StoredValue;
 use chrono::{DateTime, Utc};
 use rusqlite::types::{Type, Value};
 use rusqlite::{Row, params_from_iter};
@@ -93,8 +95,8 @@ fn row_to_stored_event(row: &Row) -> rusqlite::Result<StoredEvent> {
         EventKind::PropertyChanged => StoredEventKind::PropertyChanged {
             device_id: row.get("device_id")?,
             property_id: row.get("property_id")?,
-            old_value: row.get("old_value")?,
-            new_value: row.get("new_value")?,
+            old_value: property_value(row, "old_value")?,
+            new_value: property_value(row, "new_value")?,
             initiated_by: initiated_by(row)?,
         },
         EventKind::CommandFailed => StoredEventKind::CommandFailed {
@@ -112,6 +114,12 @@ fn row_to_stored_event(row: &Row) -> rusqlite::Result<StoredEvent> {
     };
 
     Ok(StoredEvent { id: row.get("id")?, at, kind })
+}
+
+fn property_value(row: &Row, column: &str) -> rusqlite::Result<Option<PropertyValue>> {
+    let Some(json) = row.get::<_, Option<String>>(column)? else { return Ok(None) };
+    let value: StoredValue = serde_json::from_str(&json).map_err(|err| conversion_failure(row, column, err))?;
+    Ok(Some(value.into()))
 }
 
 fn initiated_by(row: &Row) -> rusqlite::Result<InitiatedBy> {
@@ -182,8 +190,8 @@ pub enum StoredEventKind {
     PropertyChanged {
         device_id: String,
         property_id: String,
-        old_value: Option<String>,
-        new_value: String,
+        old_value: Option<PropertyValue>,
+        new_value: Option<PropertyValue>,
         initiated_by: InitiatedBy,
     },
     CommandFailed {
@@ -285,12 +293,12 @@ mod tests {
     async fn insert_five_events(repository: &EventLogRepository) {
         execute(
             repository,
-            "INSERT INTO events (id, at, kind, device_id, property_id, new_value, initiated_by) VALUES
-                (1, '2026-12-07T21:00:01+00:00', 'property_changed', 'lamp', 'on', 'true', 'device'),
-                (2, '2026-12-07T21:00:02+00:00', 'property_changed', 'lamp', 'on', 'false', 'device'),
-                (3, '2026-12-07T21:00:03+00:00', 'property_changed', 'lamp', 'on', 'true', 'device'),
-                (4, '2026-12-07T21:00:04+00:00', 'property_changed', 'lamp', 'on', 'false', 'device'),
-                (5, '2026-12-07T21:00:05+00:00', 'property_changed', 'lamp', 'on', 'true', 'device');",
+            "INSERT INTO events (id, at, kind, device_id, property_id, initiated_by) VALUES
+                (1, '2026-12-07T21:00:01+00:00', 'property_changed', 'lamp', 'on', 'device'),
+                (2, '2026-12-07T21:00:02+00:00', 'property_changed', 'lamp', 'on', 'device'),
+                (3, '2026-12-07T21:00:03+00:00', 'property_changed', 'lamp', 'on', 'device'),
+                (4, '2026-12-07T21:00:04+00:00', 'property_changed', 'lamp', 'on', 'device'),
+                (5, '2026-12-07T21:00:05+00:00', 'property_changed', 'lamp', 'on', 'device');",
         )
         .await;
     }
@@ -299,13 +307,13 @@ mod tests {
     async fn insert_events_of_every_kind(repository: &EventLogRepository) {
         execute(
             repository,
-            "INSERT INTO events (id, at, kind, device_id, property_id, new_value, initiated_by)
-             VALUES (1, '2026-12-07T21:00:01+00:00', 'property_changed', 'lamp', 'on', 'true', 'device');
+            "INSERT INTO events (id, at, kind, device_id, property_id, initiated_by)
+             VALUES (1, '2026-12-07T21:00:01+00:00', 'property_changed', 'lamp', 'on', 'device');
              INSERT INTO events (id, at, kind, device_id, initiated_by, dispatch_id, integration, reason, detail)
              VALUES (2, '2026-12-07T21:00:02+00:00', 'command_failed', 'lamp', 'hearth',
                      '01939e6a-0000-7000-8000-000000000000', 'hue', 'timeout', 'no answer');
-             INSERT INTO events (id, at, kind, device_id, property_id, new_value, initiated_by)
-             VALUES (3, '2026-12-07T21:00:03+00:00', 'property_changed', 'sensor', 'motion', 'true', 'device');
+             INSERT INTO events (id, at, kind, device_id, property_id, initiated_by)
+             VALUES (3, '2026-12-07T21:00:03+00:00', 'property_changed', 'sensor', 'motion', 'device');
              INSERT INTO events (id, at, kind, device_id, property_id, initiated_by, flow_id, triggered_by, detail)
              VALUES (4, '2026-12-07T21:00:04+00:00', 'flow_failed', 'lamp', 'on', 'hearth', 'night', 'store_change',
                      'broken');
@@ -445,22 +453,32 @@ mod tests {
 
     #[rstest]
     #[case::invalid_moment(
-        "INSERT INTO events (at, kind, device_id, property_id, new_value, initiated_by)
-         VALUES ('yesterday', 'property_changed', 'lamp', 'on', 'true', 'device');",
+        "INSERT INTO events (at, kind, device_id, property_id, initiated_by)
+         VALUES ('yesterday', 'property_changed', 'lamp', 'on', 'device');",
         1
     )]
     #[case::unknown_kind(
         "INSERT INTO events (at, kind, initiated_by) VALUES ('2026-12-07T21:00:00+00:00', 'unknown', 'device');",
         2
     )]
-    #[case::unknown_initiator(
+    #[case::unreadable_old_value(
+        "INSERT INTO events (at, kind, device_id, property_id, old_value, initiated_by)
+         VALUES ('2026-12-07T21:00:00+00:00', 'property_changed', 'lamp', 'on', 'false', 'device');",
+        5
+    )]
+    #[case::unreadable_new_value(
         "INSERT INTO events (at, kind, device_id, property_id, new_value, initiated_by)
-         VALUES ('2026-12-07T21:00:00+00:00', 'property_changed', 'lamp', 'on', 'true', 'nobody');",
+         VALUES ('2026-12-07T21:00:00+00:00', 'property_changed', 'lamp', 'on', 'true', 'device');",
+        6
+    )]
+    #[case::unknown_initiator(
+        "INSERT INTO events (at, kind, device_id, property_id, initiated_by)
+         VALUES ('2026-12-07T21:00:00+00:00', 'property_changed', 'lamp', 'on', 'nobody');",
         7
     )]
     #[case::invalid_dispatch_id(
-        "INSERT INTO events (at, kind, device_id, property_id, new_value, initiated_by, dispatch_id)
-         VALUES ('2026-12-07T21:00:00+00:00', 'property_changed', 'lamp', 'on', 'true', 'hearth', 'dispatch');",
+        "INSERT INTO events (at, kind, device_id, property_id, initiated_by, dispatch_id)
+         VALUES ('2026-12-07T21:00:00+00:00', 'property_changed', 'lamp', 'on', 'hearth', 'dispatch');",
         8
     )]
     #[case::unknown_reason(
@@ -492,8 +510,8 @@ mod tests {
         let repository = open_in_memory();
         execute(
             &repository,
-            "INSERT INTO events (at, kind, property_id, new_value, initiated_by)
-             VALUES ('2026-12-07T21:00:00+00:00', 'property_changed', 'on', 'true', 'device');",
+            "INSERT INTO events (at, kind, property_id, initiated_by)
+             VALUES ('2026-12-07T21:00:00+00:00', 'property_changed', 'on', 'device');",
         )
         .await;
 

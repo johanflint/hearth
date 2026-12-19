@@ -434,8 +434,8 @@ impl Store {
             at: property.changed_at().unwrap_or_else(Utc::now),
             device_id: change.device_id.clone(),
             property_id: change.property_id.clone(),
-            old_value: changed_property(previous_devices, change).map(|property| property.value_string()),
-            new_value: property.value_string(),
+            old_value: changed_property(previous_devices, change).and_then(|property| property.property_value()),
+            new_value: property.property_value(),
             initiated_by: change.initiated_by,
         };
         event_log::send(&self.event_log, message);
@@ -461,6 +461,7 @@ fn changed_property<'a>(devices: &'a DeviceMap, change: &PropertyChange) -> Opti
 mod tests {
     use super::*;
     use crate::domain::DispatchId;
+    use crate::domain::property::PropertyValue;
     use crate::domain::{Group, InitiatedBy, Owner, Zone};
     use crate::test_support::DeviceBuilder;
     use chrono::{DateTime, Utc};
@@ -1600,8 +1601,8 @@ mod tests {
         assert_eq!(changed_at, at());
         assert_eq!(device_id, "device");
         assert_eq!(property_id, "on");
-        assert_eq!(old_value.as_deref(), Some("false"));
-        assert_eq!(new_value, "true");
+        assert_eq!(old_value, Some(PropertyValue::Boolean(false)));
+        assert_eq!(new_value, Some(PropertyValue::Boolean(true)));
         assert_eq!(initiated_by, InitiatedBy::Hearth(dispatch_id));
     }
 
