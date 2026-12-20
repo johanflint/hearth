@@ -4,9 +4,10 @@ import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/group.dart';
 import 'package:hearth_app/features/devices/devices_bloc.dart';
 import 'package:hearth_app/features/devices/empty_state.dart';
+import 'package:hearth_app/features/devices/filter_bar.dart';
 import 'package:hearth_app/features/devices/list/device_filter.dart';
-import 'package:hearth_app/features/devices/list/device_filter_bar.dart';
 import 'package:hearth_app/features/devices/list/device_filter_cubit.dart';
+import 'package:hearth_app/features/devices/list/device_filter_extension.dart';
 import 'package:hearth_app/features/devices/list/device_section.dart';
 import 'package:hearth_app/features/devices/list/device_tile.dart';
 import 'package:hearth_app/features/devices/placeholder_card.dart';
@@ -233,10 +234,11 @@ class _Filters extends StatelessWidget {
     final counts = matchCountsFor(devices, search, unreachableOnly: unreachableOnly);
     final selected = effectiveFilter(type, counts);
 
-    return DeviceFilterBar(
+    return FilterBar(
       filters: availableFilters(counts),
       counts: counts,
       selected: selected,
+      label: (filter) => filter.toLabel(),
       onSelected: context.read<DeviceFilterCubit>().select,
     );
   }

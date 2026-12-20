@@ -6,9 +6,10 @@ import 'package:hearth_app/domain/property.dart';
 import 'package:hearth_app/domain/property_value.dart';
 import 'package:hearth_app/features/devices/detail/device_events_bloc.dart';
 import 'package:hearth_app/features/devices/detail/event_log_filter.dart';
-import 'package:hearth_app/features/devices/detail/event_log_filter_bar.dart';
 import 'package:hearth_app/features/devices/detail/event_log_filter_cubit.dart';
+import 'package:hearth_app/features/devices/detail/event_log_filter_extension.dart';
 import 'package:hearth_app/features/devices/empty_state.dart';
+import 'package:hearth_app/features/devices/filter_bar.dart';
 import 'package:hearth_app/features/devices/icon_tile.dart';
 import 'package:hearth_app/features/devices/placeholder_card.dart';
 import 'package:hearth_app/features/devices/property_extension.dart';
@@ -73,14 +74,16 @@ class _EventLog extends StatelessWidget {
 
     final EventLogFilterState(:type) = context.watch<EventLogFilterCubit>().state;
     final counts = countsFor(state.events);
-    final visible = visibleEvents(state.events, effectiveFilter(type, counts));
+    final filters = availableFilters(counts);
+    final selected = effectiveFilter(type, counts);
+    final visible = visibleEvents(state.events, selected);
     return Clock(
       builder: (context, now) => Column(
         crossAxisAlignment: .stretch,
         spacing: Spacing.xl,
         children: [
           // With a single kind of event, its filter shows the same events as All
-          if (availableFilters(counts).length > 2) const _Filters(),
+          if (filters.length > 2) _Filters(filters: filters, counts: counts, selected: selected),
           for (final MapEntry(key: day, value: events)
               in visible.groupListsBy((event) => DateUtils.dateOnly(event.at.toLocal())).entries)
             Section(
@@ -139,22 +142,20 @@ class _EventLog extends StatelessWidget {
 }
 
 class _Filters extends StatelessWidget {
-  const _Filters();
+  const _Filters({required this.filters, required this.counts, required this.selected});
+
+  final List<EventLogFilter> filters;
+  final Map<EventLogFilter, int> counts;
+  final EventLogFilter selected;
 
   @override
-  Widget build(BuildContext context) {
-    final events = context.select((DeviceEventsBloc bloc) => bloc.state.events);
-    final EventLogFilterState(:type) = context.watch<EventLogFilterCubit>().state;
-    final counts = countsFor(events);
-    final selected = effectiveFilter(type, counts);
-
-    return EventLogFilterBar(
-      filters: availableFilters(counts),
-      counts: counts,
-      selected: selected,
-      onSelected: context.read<EventLogFilterCubit>().select,
-    );
-  }
+  Widget build(BuildContext context) => FilterBar(
+    filters: filters,
+    counts: counts,
+    selected: selected,
+    label: (filter) => filter.toLabel(),
+    onSelected: context.read<EventLogFilterCubit>().select,
+  );
 }
 
 class _EventTile extends StatelessWidget {

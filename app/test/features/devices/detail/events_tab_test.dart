@@ -8,8 +8,9 @@ import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/log_event.dart';
 import 'package:hearth_app/domain/property.dart';
 import 'package:hearth_app/domain/property_value.dart';
-import 'package:hearth_app/features/devices/detail/event_log_filter_bar.dart';
+import 'package:hearth_app/features/devices/detail/event_log_filter.dart';
 import 'package:hearth_app/features/devices/detail/events_tab.dart';
+import 'package:hearth_app/features/devices/filter_bar.dart';
 import 'package:hearth_app/features/devices/icon_tile.dart';
 import 'package:hearth_app/theme/hearth_theme.dart';
 import 'package:material_ui/material_ui.dart' hide ColorProperty;
@@ -189,7 +190,7 @@ void main() {
         changed(1, DateTime(2026, 12, 18, 8), to: false),
       ]);
 
-      expect(find.byType(EventLogFilterBar), findsNothing);
+      expect(find.byType(FilterBar<EventLogFilter>), findsNothing);
     });
 
     testWidgets('shows the filters when the events are of more than one kind', (tester) async {
@@ -198,7 +199,7 @@ void main() {
         changed(1, DateTime(2026, 12, 18, 8), to: true),
       ]);
 
-      expect(find.byType(EventLogFilterBar), findsOneWidget);
+      expect(find.byType(FilterBar<EventLogFilter>), findsOneWidget);
     });
   });
 }
