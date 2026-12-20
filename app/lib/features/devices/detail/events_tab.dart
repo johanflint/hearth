@@ -72,13 +72,15 @@ class _EventLog extends StatelessWidget {
     }
 
     final EventLogFilterState(:type) = context.watch<EventLogFilterCubit>().state;
-    final visible = visibleEvents(state.events, effectiveFilter(type, countsFor(state.events)));
+    final counts = countsFor(state.events);
+    final visible = visibleEvents(state.events, effectiveFilter(type, counts));
     return Clock(
       builder: (context, now) => Column(
         crossAxisAlignment: .stretch,
         spacing: Spacing.xl,
         children: [
-          const _Filters(),
+          // With a single kind of event, its filter shows the same events as All
+          if (availableFilters(counts).length > 2) const _Filters(),
           for (final MapEntry(key: day, value: events)
               in visible.groupListsBy((event) => DateUtils.dateOnly(event.at.toLocal())).entries)
             Section(

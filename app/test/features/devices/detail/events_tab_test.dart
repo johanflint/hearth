@@ -8,6 +8,7 @@ import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/log_event.dart';
 import 'package:hearth_app/domain/property.dart';
 import 'package:hearth_app/domain/property_value.dart';
+import 'package:hearth_app/features/devices/detail/event_log_filter_bar.dart';
 import 'package:hearth_app/features/devices/detail/events_tab.dart';
 import 'package:hearth_app/features/devices/icon_tile.dart';
 import 'package:hearth_app/theme/hearth_theme.dart';
@@ -59,6 +60,15 @@ PropertyChangedEvent changed(int id, DateTime at, {bool? from, required bool to}
       newValue: BooleanValue(to),
       initiatedBy: .external,
     );
+
+CommandFailedEvent commandFailed(int id, DateTime at) => CommandFailedEvent(
+  id: id,
+  at: at,
+  deviceId: device.id,
+  integration: 'hue',
+  reason: .timeout,
+  detail: 'No response within 5s',
+);
 
 /// Serves one page of [events], and a live stream that stays quiet.
 class FakeEventLogRepository implements EventLogRepository {
@@ -145,22 +155,50 @@ void main() {
     });
 
     testWidgets('highlights a failure in the error colour', (tester) async {
-      await pumpTab(tester, [
-        CommandFailedEvent(
-          id: 1,
-          at: DateTime(2026, 12, 18, 9),
-          deviceId: device.id,
-          integration: 'hue',
-          reason: .timeout,
-          detail: 'No response within 5s',
-        ),
-      ]);
+      await pumpTab(tester, [commandFailed(1, DateTime(2026, 12, 18, 9))]);
 
       final tile = tester.widget<IconTile>(find.byType(IconTile));
       expect(find.text('Command timed out'), findsOneWidget);
       expect(find.text('No response within 5s'), findsOneWidget);
       expect(tile.lit, isTrue);
       expect(tile.color, hearthTheme(.light).colorScheme.error);
+    });
+
+    testWidgets('shows only the events of the selected filter', (tester) async {
+      await pumpTab(tester, [
+        commandFailed(2, DateTime(2026, 12, 18, 9)),
+        changed(1, DateTime(2026, 12, 18, 8), to: true),
+      ]);
+
+      await tester.tap(find.text('Commands 1'));
+      await tester.pump();
+
+      expect(find.text('Command timed out'), findsOneWidget);
+      expect(find.text('on'), findsNothing);
+
+      await tester.tap(find.text('All 2'));
+      await tester.pump();
+
+      expect(find.text('Command timed out'), findsOneWidget);
+      expect(find.text('on'), findsOneWidget);
+    });
+
+    testWidgets('hides the filters while the events are all of one kind', (tester) async {
+      await pumpTab(tester, [
+        changed(2, DateTime(2026, 12, 18, 9), from: false, to: true),
+        changed(1, DateTime(2026, 12, 18, 8), to: false),
+      ]);
+
+      expect(find.byType(EventLogFilterBar), findsNothing);
+    });
+
+    testWidgets('shows the filters when the events are of more than one kind', (tester) async {
+      await pumpTab(tester, [
+        commandFailed(2, DateTime(2026, 12, 18, 9)),
+        changed(1, DateTime(2026, 12, 18, 8), to: true),
+      ]);
+
+      expect(find.byType(EventLogFilterBar), findsOneWidget);
     });
   });
 }
