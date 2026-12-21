@@ -12,6 +12,7 @@ pub enum Component {
     Switch { status: SwitchStatus },
     Mqtt { config: MqttConfig, status: MqttStatus },
     PresenceZone { status: PresenceZoneStatus },
+    Wifi { status: WifiStatus },
     Unsupported, // ble, cloud, input, sys, wifi, ...
 }
 
@@ -35,6 +36,7 @@ impl TryFrom<RawComponent> for Component {
                 status: serde_json::from_value(raw.status)?,
             }),
             "presencezone" => Ok(Self::PresenceZone { status: serde_json::from_value(raw.status)? }),
+            "wifi" => Ok(Self::Wifi { status: serde_json::from_value(raw.status)? }),
             _ => Ok(Self::Unsupported),
         }
     }
@@ -53,6 +55,12 @@ pub struct PresenceZoneStatus {
     pub id: u32,
     pub value: bool, // Whether the zone is occupied
     pub num_objects: u32,
+}
+
+// Wifi, API: https://shelly-api-docs.shelly.cloud/gen2/ComponentsAndServices/WiFi
+#[derive(Debug, PartialEq, Deserialize)]
+pub struct WifiStatus {
+    pub rssi: Option<i64>, // Signal strength in dBm, absent while disconnected
 }
 
 // Mqtt, API: https://shelly-api-docs.shelly.cloud/gen2/ComponentsAndServices/Mqtt

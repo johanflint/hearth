@@ -1,7 +1,7 @@
 use crate::domain::property::PropertyLocator;
-use crate::domain::{Connectivity, Event, InitiatedBy, IntegrationError};
+use crate::domain::{Connectivity, Event, InitiatedBy, IntegrationError, Number};
 use crate::mqtt::{MqttMessage, MqttService};
-use crate::shelly::domain::{PresenceZoneStatus, SwitchStatus};
+use crate::shelly::domain::{PresenceZoneStatus, SwitchStatus, WifiStatus};
 use crate::shelly::pending_writes::PendingWrites;
 use crate::store::StoreSnapshot;
 use chrono::{DateTime, Utc};
@@ -15,12 +15,14 @@ use tracing::{debug, warn};
 const AVAILABILITY_TOPIC: &str = "online";
 const SWITCH_STATUS_PREFIX: &str = "status/switch:";
 const PRESENCE_ZONE_STATUS_PREFIX: &str = "status/presencezone:";
+const WIFI_STATUS_TOPIC: &str = "status/wifi";
 
 #[derive(Debug, PartialEq)]
 enum ShellyMessage {
     Availability(bool),
     Switch(SwitchStatus),
     PresenceZone(PresenceZoneStatus),
+    Wifi(WifiStatus),
 }
 
 pub fn mqtt_listen(
@@ -91,6 +93,14 @@ fn to_event(pending_writes: &PendingWrites, device_id: &str, message: &ShellyMes
                 device_reached: true,
             }
         }
+        ShellyMessage::Wifi(status) => Event::NumberPropertyChanged {
+            device_id: device_id.to_string(),
+            property_id: PropertyLocator::ExternalId("wifi".to_string()),
+            value: status.rssi.map(Number::NegativeInt),
+            initiated_by: InitiatedBy::External,
+            at,
+            device_reached: true,
+        },
     }
 }
 
@@ -113,6 +123,7 @@ fn parse(message: &MqttMessage) -> Result<Option<(&str, ShellyMessage)>, ParseEr
         r if r.starts_with(PRESENCE_ZONE_STATUS_PREFIX) => {
             ShellyMessage::PresenceZone(serde_json::from_slice(&message.payload)?)
         }
+        WIFI_STATUS_TOPIC => ShellyMessage::Wifi(serde_json::from_slice(&message.payload)?),
         _ => return Ok(None),
     };
 

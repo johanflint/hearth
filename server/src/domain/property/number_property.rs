@@ -240,6 +240,7 @@ pub enum Unit {
     Lux,
     DegreesCelsius,
     Kelvin,
+    DecibelMilliwatts,
     None,
 }
 
@@ -250,6 +251,7 @@ impl fmt::Display for Unit {
             Unit::Lux => "lx",
             Unit::DegreesCelsius => "°C",
             Unit::Kelvin => "k",
+            Unit::DecibelMilliwatts => "dBm",
             Unit::None => "",
         };
         f.write_str(symbol)

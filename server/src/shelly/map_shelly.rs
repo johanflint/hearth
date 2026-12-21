@@ -1,4 +1,4 @@
-use crate::domain::property::{BooleanProperty, EnumProperty, Property, PropertyType};
+use crate::domain::property::{BooleanProperty, EnumProperty, NumberProperty, Property, PropertyType, Unit};
 use crate::domain::{Connectivity, Device, DeviceType};
 use crate::shelly::domain::{Component, PresenceZoneStatus, SwitchStatus};
 use crate::shelly::integration::ID;
@@ -28,6 +28,11 @@ pub fn map_shelly(probed_device: &ProbedDevice, now: DateTime<Utc>) -> Option<De
         )
         .expect("connectivity status is always one of the declared allowed values"),
     );
+
+    if let Some(signal_strength_property) = map_signal_strength(probed_device) {
+        properties.insert(signal_strength_property.name().to_owned(), signal_strength_property);
+    }
+
     properties.insert(connectivity_property.name().to_owned(), connectivity_property);
 
     let name = match &probed_device.info.name {
@@ -67,7 +72,10 @@ fn map_switch(probed_device: &ProbedDevice) -> Option<MappedProperties> {
 
                 properties.insert(switch_property.name().to_owned(), switch_property);
             }
-            Component::Mqtt { .. } | Component::PresenceZone { .. } | Component::Unsupported => {}
+            Component::Mqtt { .. }
+            | Component::PresenceZone { .. }
+            | Component::Wifi { .. }
+            | Component::Unsupported => {}
         }
     }
 
@@ -93,7 +101,7 @@ fn map_presence_sensor(probed_device: &ProbedDevice) -> Option<MappedProperties>
 
                 properties.insert(presence_property.name().to_owned(), presence_property);
             }
-            Component::Mqtt { .. } | Component::Switch { .. } | Component::Unsupported => {}
+            Component::Mqtt { .. } | Component::Switch { .. } | Component::Wifi { .. } | Component::Unsupported => {}
         }
     }
 
@@ -102,6 +110,19 @@ fn map_presence_sensor(probed_device: &ProbedDevice) -> Option<MappedProperties>
     }
 
     Some(MappedProperties { device_type: DeviceType::PresenceSensor, properties })
+}
+
+fn map_signal_strength(probed_device: &ProbedDevice) -> Option<Box<dyn Property>> {
+    probed_device.components.iter().find_map(|component| match component {
+        Component::Wifi { status } => Some(Box::new(
+            NumberProperty::builder("signalStrength".to_string(), PropertyType::SignalStrength, true)
+                .external_id("wifi")
+                .unit(Unit::DecibelMilliwatts)
+                .negative_int(status.rssi, None, None)
+                .build(),
+        ) as Box<dyn Property>),
+        _ => None,
+    })
 }
 
 #[derive(Debug)]
