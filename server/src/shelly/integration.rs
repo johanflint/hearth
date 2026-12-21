@@ -9,7 +9,7 @@ use crate::shelly::controller::ShellyController;
 use crate::shelly::mqtt_listener::mqtt_listen;
 use crate::shelly::pending_writes::PendingWrites;
 use crate::shelly::prober::ProbedDeviceMap;
-use crate::shelly::{prober, provisioner, registrar};
+use crate::shelly::{prober, provisioner, registrar, wifi_poller};
 use crate::store::StoreSnapshot;
 use async_trait::async_trait;
 use reqwest::Client;
@@ -84,6 +84,7 @@ impl Integration for ShellyIntegration {
                 self.probed_rx.clone(),
             );
         }
+        wifi_poller::poll_wifi_signals(&self.client, self.probed_rx.clone(), self.store_rx.clone(), tx.clone());
         mqtt_listen(&self.mqtt_service, self.pending_writes.clone(), self.store_rx.clone(), tx)?;
         Ok(())
     }

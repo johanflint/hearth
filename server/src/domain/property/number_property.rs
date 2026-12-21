@@ -36,7 +36,6 @@ impl NumberProperty {
         }
     }
 
-    #[allow(dead_code)]
     pub fn as_i64(&self) -> Option<i64> {
         match self.value? {
             Number::PositiveInt(n) => {

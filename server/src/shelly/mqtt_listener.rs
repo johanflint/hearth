@@ -1,7 +1,8 @@
 use crate::domain::property::PropertyLocator;
-use crate::domain::{Connectivity, Event, InitiatedBy, IntegrationError, Number};
+use crate::domain::{Connectivity, Event, InitiatedBy, IntegrationError};
 use crate::mqtt::{MqttMessage, MqttService};
 use crate::shelly::domain::{PresenceZoneStatus, SwitchStatus, WifiStatus};
+use crate::shelly::events::wifi_changed;
 use crate::shelly::pending_writes::PendingWrites;
 use crate::store::StoreSnapshot;
 use chrono::{DateTime, Utc};
@@ -93,14 +94,7 @@ fn to_event(pending_writes: &PendingWrites, device_id: &str, message: &ShellyMes
                 device_reached: true,
             }
         }
-        ShellyMessage::Wifi(status) => Event::NumberPropertyChanged {
-            device_id: device_id.to_string(),
-            property_id: PropertyLocator::ExternalId("wifi".to_string()),
-            value: status.rssi.map(Number::NegativeInt),
-            initiated_by: InitiatedBy::External,
-            at,
-            device_reached: true,
-        },
+        ShellyMessage::Wifi(status) => wifi_changed(device_id, status, at),
     }
 }
 
@@ -357,7 +351,27 @@ mod tests {
     }
 
     #[rstest]
-    #[case("shelly-1/status/wifi")]
+    #[case::connected(r#"{"sta_ip":"192.168.1.35","status":"got ip","ssid":"Home","rssi":-60}"#, Some(-60))]
+    #[case::disconnected(r#"{"sta_ip":null,"status":"disconnected","ssid":null}"#, None)]
+    fn parse_reads_a_wifi_status(#[case] payload: &'static str, #[case] rssi: Option<i64>) {
+        let message = message("shelly-1/status/wifi", payload);
+
+        let parsed = parse(&message).unwrap();
+
+        assert_eq!(parsed, Some(("shelly-1", ShellyMessage::Wifi(WifiStatus { rssi }))));
+    }
+
+    #[rstest]
+    #[case("{")]
+    #[case(r#"{"rssi":"strong"}"#)]
+    fn parse_rejects_an_invalid_wifi_status(#[case] payload: &'static str) {
+        let message = message("shelly-1/status/wifi", payload);
+        let result = parse(&message);
+
+        assert!(matches!(result, Err(ParseError::Status(_))));
+    }
+
+    #[rstest]
     #[case("shelly-1/status/input:0")]
     #[case("shelly-1/status/switchfoo")]
     #[case("shelly-1/events/rpc")]

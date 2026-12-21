@@ -134,9 +134,11 @@ struct MappedProperties {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::Number;
     use crate::domain::property::PropertyType;
     use crate::shelly::test_support::{
         PLUS_1_ID, ble_component, presence_zone_component, probed_device, probed_plus_1, switch_component,
+        wifi_component,
     };
     use pretty_assertions::assert_eq;
 
@@ -156,7 +158,35 @@ mod tests {
         assert_eq!(device.software_version.as_deref(), Some("1.7.6"));
         assert_eq!(device.name, "Hallway");
         assert_eq!(device.address.as_deref(), Some("192.168.1.35:80"));
-        assert_eq!(device.properties.len(), 2);
+        assert_eq!(device.properties.len(), 3);
+    }
+
+    #[test]
+    fn maps_the_wifi_to_a_readonly_signal_strength_property_with_wifi_as_external_id() {
+        let device = map_shelly(&probed_plus_1(), at()).unwrap();
+
+        let property = device.get_property::<NumberProperty>("signalStrength").unwrap();
+        assert_eq!(property.value(), Some(Number::NegativeInt(-78)));
+        assert_eq!(property.unit(), &Unit::DecibelMilliwatts);
+        assert_eq!(property.property_type(), PropertyType::SignalStrength);
+        assert!(property.readonly());
+        assert_eq!(property.external_id(), Some("wifi"));
+    }
+
+    #[test]
+    fn maps_a_disconnected_wifi_to_a_signal_strength_without_a_value() {
+        let device =
+            map_shelly(&probed_device(PLUS_1_ID, &[switch_component(0, true), wifi_component(None)]), at()).unwrap();
+
+        let property = device.get_property::<NumberProperty>("signalStrength").unwrap();
+        assert_eq!(property.value(), None);
+    }
+
+    #[test]
+    fn maps_a_device_without_wifi_without_a_signal_strength() {
+        let device = map_shelly(&probed_device(PLUS_1_ID, &[switch_component(0, true)]), at()).unwrap();
+
+        assert!(device.get_property::<NumberProperty>("signalStrength").is_none());
     }
 
     #[test]

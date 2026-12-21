@@ -13,7 +13,7 @@ pub enum Component {
     Mqtt { config: MqttConfig, status: MqttStatus },
     PresenceZone { status: PresenceZoneStatus },
     Wifi { status: WifiStatus },
-    Unsupported, // ble, cloud, input, sys, wifi, ...
+    Unsupported, // ble, cloud, input, sys, ...
 }
 
 #[derive(Debug, Deserialize)]
@@ -107,7 +107,32 @@ mod tests {
     fn treats_components_without_a_model_as_unsupported() {
         let unsupported = plus_1_components().components.iter().filter(|c| matches!(c, Component::Unsupported)).count();
 
-        assert_eq!(unsupported, 5); // ble, cloud, input:0, sys, wifi
+        assert_eq!(unsupported, 4); // ble, cloud, input:0, sys
+    }
+
+    #[test]
+    fn deserializes_the_wifi_component_of_a_plus_1() {
+        let result = plus_1_components();
+
+        let wifi = result.components.iter().find_map(|c| match c {
+            Component::Wifi { status } => Some(status),
+            _ => None,
+        });
+
+        assert_eq!(wifi, Some(&WifiStatus { rssi: Some(-78) }));
+    }
+
+    #[test]
+    fn deserializes_a_disconnected_wifi_component_without_a_signal_strength() {
+        let json = r#"{"components":[{"key":"wifi","status":{"sta_ip":null,"status":"disconnected"},"config":{}}]}"#;
+
+        let result = serde_json::from_str::<ComponentsResult>(json).unwrap();
+
+        assert!(
+            matches!(result.components[..], [Component::Wifi { status: WifiStatus { rssi: None } }]),
+            "got {:?}",
+            result.components
+        );
     }
 
     #[test]
