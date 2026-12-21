@@ -84,7 +84,13 @@ impl Integration for ShellyIntegration {
                 self.probed_rx.clone(),
             );
         }
-        wifi_poller::poll_wifi_signals(&self.client, self.probed_rx.clone(), self.store_rx.clone(), tx.clone());
+        wifi_poller::poll_wifi_signals(
+            &self.client,
+            self.probed_rx.clone(),
+            self.store_rx.clone(),
+            tx.clone(),
+            self.config.shelly().wifi_poll_interval_ms(),
+        );
         mqtt_listen(&self.mqtt_service, self.pending_writes.clone(), self.store_rx.clone(), tx)?;
         Ok(())
     }

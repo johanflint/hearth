@@ -18,22 +18,22 @@ use tokio::task;
 use tokio::time::{Instant, MissedTickBehavior, interval_at};
 use tracing::debug;
 
-// Shelly only publishes the wifi status on a significant change, so the signal is polled
-const POLL_INTERVAL: Duration = Duration::from_secs(60);
 const MAX_CONCURRENT_POLLS: usize = 8;
 // The signal jitters a few dBm between readings, smaller changes aren't worth an event
 const DEADBAND_DBM: u64 = 5;
 
+// Shelly only publishes the wifi status on a significant change, so the signal is polled
 pub fn poll_wifi_signals(
     client: &Client,
     probed_rx: WatchReceiver<ProbedDeviceMap>,
     store_rx: WatchReceiver<StoreSnapshot>,
     tx: Sender<Event>,
+    interval: Duration,
 ) {
     let client = client.clone();
     task::spawn(async move {
         // The probe just read the signal, so the first poll waits a full interval
-        let mut ticks = interval_at(Instant::now() + POLL_INTERVAL, POLL_INTERVAL);
+        let mut ticks = interval_at(Instant::now() + interval, interval);
         ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
         while !tx.is_closed() {
             ticks.tick().await;
