@@ -58,6 +58,7 @@ mod tests {
                 "manufacturer": "Signify Netherlands B.V.",
                 "modelId": "Test Model",
                 "productName": "Hue color lamp",
+                "softwareVersion": null,
                 "name": "Lamp",
                 "claimable": true,
                 "properties": [],

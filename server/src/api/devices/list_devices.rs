@@ -81,6 +81,7 @@ mod tests {
                     "manufacturer": "Signify Netherlands B.V.",
                     "modelId": "Test Model",
                     "productName": "Hue color lamp",
+                    "softwareVersion": null,
                     "name": "Lamp",
                     "claimable": true,
                     "properties": [],
@@ -88,6 +89,15 @@ mod tests {
                 }]
             })
         );
+    }
+
+    #[tokio::test]
+    async fn list_devices_returns_the_software_version() {
+        let device = Device { software_version: Some("1.122.2".to_string()), ..device("lamp", "Lamp") };
+
+        let body = list_devices_json(vec![device]).await;
+
+        assert_eq!(body["devices"][0]["softwareVersion"], json!("1.122.2"));
     }
 
     #[tokio::test]

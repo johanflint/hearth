@@ -40,6 +40,7 @@ pub fn map_shelly(probed_device: &ProbedDevice, now: DateTime<Utc>) -> Option<De
         manufacturer: "Shelly Europe Ltd.".to_string(),
         model_id: probed_device.info.model.clone(),
         product_name: probed_device.info.app.clone(),
+        software_version: Some(probed_device.info.ver.clone()),
         name,
         claimable: true,
         properties,
@@ -131,6 +132,7 @@ mod tests {
         assert_eq!(device.manufacturer, "Shelly Europe Ltd.");
         assert_eq!(device.model_id, "SNSW-001X16EU");
         assert_eq!(device.product_name, "Plus1");
+        assert_eq!(device.software_version.as_deref(), Some("1.7.6"));
         assert_eq!(device.name, "Hallway");
         assert_eq!(device.address.as_deref(), Some("192.168.1.35:80"));
         assert_eq!(device.properties.len(), 2);

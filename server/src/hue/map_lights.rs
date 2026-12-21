@@ -77,6 +77,7 @@ pub fn map_lights(
                 manufacturer: device_get.product_data.manufacturer_name,
                 model_id: device_get.product_data.model_id,
                 product_name: device_get.product_data.product_name,
+                software_version: Some(device_get.product_data.software_version),
                 name: device_get.metadata.name,
                 claimable: true,
                 properties,
@@ -170,6 +171,7 @@ mod tests {
                 manufacturer: "Signify Netherlands B.V.".to_string(),
                 model_id: "LCT007".to_string(),
                 product_name: "Hue color lamp".to_string(),
+                software_version: Some("67.116.3".to_string()),
                 name: "Lamp".to_string(),
                 claimable: true,
                 properties: HashMap::from([

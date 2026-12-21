@@ -9,6 +9,7 @@ pub struct Device {
     pub manufacturer: String,
     pub model_id: String,
     pub product_name: String,
+    pub software_version: Option<String>,
     pub name: String,
     pub claimable: bool,
     pub properties: HashMap<String, Box<dyn Property>>,
