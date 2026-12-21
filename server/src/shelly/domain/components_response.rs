@@ -4,6 +4,7 @@ use serde::Deserialize;
 #[derive(Debug, Deserialize)]
 pub struct ComponentsResult {
     pub components: Vec<Component>,
+    pub total: usize,
 }
 
 #[derive(Debug, Deserialize)]
@@ -124,7 +125,8 @@ mod tests {
 
     #[test]
     fn deserializes_a_disconnected_wifi_component_without_a_signal_strength() {
-        let json = r#"{"components":[{"key":"wifi","status":{"sta_ip":null,"status":"disconnected"},"config":{}}]}"#;
+        let json =
+            r#"{"components":[{"key":"wifi","status":{"sta_ip":null,"status":"disconnected"},"config":{}}],"total":1}"#;
 
         let result = serde_json::from_str::<ComponentsResult>(json).unwrap();
 
@@ -163,7 +165,7 @@ mod tests {
         let json = r#"{"components":[
             {"key":"presence","status":{"sensor_ver":"1.0"},"config":{}},
             {"key":"presencezone:200","status":{"id":200,"value":true,"num_objects":1},"config":{}},
-            {"key":"presencezone:201","status":{"id":201,"value":false,"num_objects":0},"config":{}}]}"#;
+            {"key":"presencezone:201","status":{"id":201,"value":false,"num_objects":0},"config":{}}],"total":3}"#;
 
         let result = serde_json::from_str::<ComponentsResult>(json).unwrap();
 
@@ -187,7 +189,7 @@ mod tests {
 
     #[test]
     fn fails_when_a_presence_zone_is_malformed() {
-        let json = r#"{"components":[{"key":"presencezone:200","status":{"id":200,"num_objects":1}}]}"#;
+        let json = r#"{"components":[{"key":"presencezone:200","status":{"id":200,"num_objects":1}}],"total":1}"#;
 
         let error = serde_json::from_str::<ComponentsResult>(json).unwrap_err();
 
@@ -196,7 +198,7 @@ mod tests {
 
     #[test]
     fn fails_when_a_supported_component_is_malformed() {
-        let json = r#"{"components":[{"key":"switch:0","status":{"id":0,"source":"init"},"config":{}}]}"#;
+        let json = r#"{"components":[{"key":"switch:0","status":{"id":0,"source":"init"},"config":{}}],"total":1}"#;
 
         let error = serde_json::from_str::<ComponentsResult>(json).unwrap_err();
 
@@ -205,7 +207,7 @@ mod tests {
 
     #[test]
     fn fails_when_the_mqtt_component_has_no_config() {
-        let json = r#"{"components":[{"key":"mqtt","status":{"connected":false}}]}"#;
+        let json = r#"{"components":[{"key":"mqtt","status":{"connected":false}}],"total":1}"#;
 
         let error = serde_json::from_str::<ComponentsResult>(json).unwrap_err();
 

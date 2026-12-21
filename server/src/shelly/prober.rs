@@ -112,11 +112,24 @@ async fn probe(client: &Client, service: &DiscoveredService) -> Result<ProbedDev
 
 async fn probe_address(client: &Client, address: DeviceAddress) -> Result<ProbedDevice, ProbeError> {
     let device_info = fetch::<DeviceInfo>(client, &address, "Shelly.GetDeviceInfo", &[]).await?;
-    let components_response =
-        fetch::<ComponentsResult>(client, &address, "Shelly.GetComponents", &[("include", r#"["config","status"]"#)])
-            .await?;
+    let components = fetch_components(client, &address).await?;
 
-    Ok(ProbedDevice { address, info: device_info, components: components_response.components })
+    Ok(ProbedDevice { address, info: device_info, components })
+}
+
+// Shelly returns the components in pages of at most 10
+async fn fetch_components(client: &Client, address: &DeviceAddress) -> Result<Vec<Component>, FetchError> {
+    let mut components = Vec::new();
+    loop {
+        let offset = components.len().to_string();
+        let params = [("include", r#"["config","status"]"#), ("offset", offset.as_str())];
+        let page = fetch::<ComponentsResult>(client, address, "Shelly.GetComponents", &params).await?;
+        let is_last_page = page.components.is_empty() || components.len() + page.components.len() >= page.total;
+        components.extend(page.components);
+        if is_last_page {
+            return Ok(components);
+        }
+    }
 }
 
 #[derive(Error, Debug)]
@@ -175,6 +188,15 @@ mod tests {
             .mock("GET", "/rpc/Shelly.GetComponents")
             .match_query(Matcher::UrlEncoded("include".to_string(), r#"["config","status"]"#.to_string()))
             .with_body(PLUS_1_COMPONENTS)
+            .create_async()
+            .await
+    }
+
+    async fn mock_components_page(server: &mut ServerGuard, offset: &str, body: &str) -> Mock {
+        server
+            .mock("GET", "/rpc/Shelly.GetComponents")
+            .match_query(Matcher::UrlEncoded("offset".to_string(), offset.to_string()))
+            .with_body(body)
             .create_async()
             .await
     }
@@ -296,13 +318,50 @@ mod tests {
         server
             .mock("GET", "/rpc/Shelly.GetComponents")
             .match_query(Matcher::Any)
-            .with_body(r#"{"components":[{"key":"ble","status":{},"config":{}}]}"#)
+            .with_body(r#"{"components":[{"key":"ble","status":{},"config":{}}],"total":1}"#)
             .create_async()
             .await;
 
         let probed = probe_address(&Client::new(), device_address(server.socket_address())).await.unwrap();
 
         assert!(matches!(probed.components[..], [Component::Unsupported]), "got {:?}", probed.components);
+    }
+
+    #[tokio::test]
+    async fn probe_address_fetches_all_component_pages() {
+        let mut server = Server::new_async().await;
+        mock_device_info(&mut server, 200, PLUS_1_DEVICE_INFO).await;
+        let first =
+            mock_components_page(&mut server, "0", r#"{"components":[{"key":"ble","status":{}}],"total":2}"#).await;
+        let second = mock_components_page(
+            &mut server,
+            "1",
+            r#"{"components":[{"key":"wifi","status":{"rssi":-57}}],"total":2}"#,
+        )
+        .await;
+
+        let probed = probe_address(&Client::new(), device_address(server.socket_address())).await.unwrap();
+
+        assert!(
+            matches!(probed.components[..], [Component::Unsupported, Component::Wifi { .. }]),
+            "got {:?}",
+            probed.components
+        );
+        first.assert();
+        second.assert();
+    }
+
+    #[tokio::test]
+    async fn probe_address_stops_at_an_empty_component_page() {
+        let mut server = Server::new_async().await;
+        mock_device_info(&mut server, 200, PLUS_1_DEVICE_INFO).await;
+        mock_components_page(&mut server, "0", r#"{"components":[{"key":"ble","status":{}}],"total":3}"#).await;
+        let empty = mock_components_page(&mut server, "1", r#"{"components":[],"total":3}"#).await;
+
+        let probed = probe_address(&Client::new(), device_address(server.socket_address())).await.unwrap();
+
+        assert!(matches!(probed.components[..], [Component::Unsupported]), "got {:?}", probed.components);
+        empty.assert();
     }
 
     #[tokio::test]

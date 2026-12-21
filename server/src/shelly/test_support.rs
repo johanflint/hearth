@@ -63,6 +63,7 @@ fn plus_1_device_info() -> DeviceInfo {
 
 fn parse_components(components: &[String]) -> Vec<Component> {
     let result: ComponentsResult =
-        serde_json::from_str(&format!(r#"{{"components":[{}]}}"#, components.join(","))).unwrap();
+        serde_json::from_str(&format!(r#"{{"components":[{}],"total":{}}}"#, components.join(","), components.len()))
+            .unwrap();
     result.components
 }
