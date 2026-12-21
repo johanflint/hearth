@@ -61,6 +61,10 @@ class DevicesBloc extends Bloc<DevicesEvent, DevicesState> {
       // Keep showing the last known devices; the server sends a fresh snapshot on reconnect
       emit(DevicesState(status: .reconnecting, devices: state.devices, groups: state.groups));
       await Future.any([Future<void>.delayed(retryDelay), _closing.future]);
+      // Closing wakes the delay before the emitter is done
+      if (_closing.isCompleted) {
+        return;
+      }
     }
   }
 }

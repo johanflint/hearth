@@ -3,10 +3,14 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hearth_app/core/property_json.dart';
 import 'package:hearth_app/domain/property.dart';
+import 'package:hearth_app/domain/property_value.dart';
 
 // Round-trips through jsonDecode so the runtime types match what the API client produces
 Property parse(Map<String, Object?> json) =>
     propertyFromJson(jsonDecode(jsonEncode(json)) as Map<String, Object?>);
+
+PropertyValue parseValue(Map<String, Object?> json) =>
+    propertyValueFromJson(jsonDecode(jsonEncode(json)) as Map<String, Object?>);
 
 void main() {
   group('propertyFromJson', () {
@@ -283,6 +287,61 @@ void main() {
         }),
         throwsA(isA<TypeError>()),
       );
+    });
+  });
+
+  group('propertyValueFromJson', () {
+    test('parses a boolean value', () {
+      final value = parseValue({'kind': 'boolean', 'value': true});
+
+      expect(value, isA<BooleanValue>().having((v) => v.value, 'value', isTrue));
+    });
+
+    test('parses a color value', () {
+      final value = parseValue({
+        'kind': 'color',
+        'xy': {'x': 0.3, 'y': 0.4},
+      });
+
+      expect(value, isA<ColorValue>().having((v) => (v.x, v.y), 'xy', (0.3, 0.4)));
+    });
+
+    test('parses a date time value', () {
+      final value = parseValue({'kind': 'dateTime', 'value': '2026-12-07T21:00:00Z'});
+
+      expect(
+        value,
+        isA<DateTimeValue>().having((v) => v.value, 'value', DateTime.utc(2026, 12, 7, 21)),
+      );
+    });
+
+    test('parses an enum value', () {
+      final value = parseValue({'kind': 'enum', 'value': 'issues'});
+
+      expect(value, isA<EnumValue>().having((v) => v.value, 'value', 'issues'));
+    });
+
+    test('parses integer and float number values', () {
+      for (final number in [80, -2, 15.12]) {
+        final value = parseValue({'kind': 'number', 'value': number});
+
+        expect(
+          value,
+          isA<NumberValue>().having((v) => v.value, 'value', number),
+          reason: '$number',
+        );
+      }
+    });
+
+    test('throws for an unknown kind', () {
+      expect(
+        () => parseValue({'kind': 'vector', 'value': 1}),
+        throwsA(isA<FormatException>().having((e) => e.message, 'message', contains('vector'))),
+      );
+    });
+
+    test('throws when the value is missing', () {
+      expect(() => parseValue({'kind': 'boolean'}), throwsA(isA<TypeError>()));
     });
   });
 }

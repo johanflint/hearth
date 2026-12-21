@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hearth_app/core/hearth_client.dart';
 import 'package:hearth_app/domain/device.dart';
+import 'package:hearth_app/domain/log_event.dart';
 import 'package:hearth_app/domain/property.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -45,6 +46,23 @@ String change(String deviceId, {bool value = true}) => sse(propertyChanged, {
     'value': value,
   },
 });
+
+Map<String, Object?> logged(int id) => {
+  'id': id,
+  'at': '2026-12-07T21:00:00Z',
+  'type': 'propertyChanged',
+  'deviceId': 'light-1',
+  'propertyId': 'on',
+  'oldValue': {'kind': 'boolean', 'value': false},
+  'newValue': {'kind': 'boolean', 'value': true},
+  'initiatedBy': {'type': 'external'},
+};
+
+String page(List<Object?> events, {int? nextBefore}) =>
+    jsonEncode({'events': events, 'nextBefore': nextBefore});
+
+// The event log stream sends unnamed events with an id
+String streamed(Map<String, Object?> event) => 'id: ${event['id']}\ndata: ${jsonEncode(event)}\n\n';
 
 const snapshot = 'snapshot';
 const propertyChanged = 'propertyChanged';
@@ -499,6 +517,172 @@ void main() {
     });
   });
 
+  group('HearthClient.eventLog', () {
+    test("requests the device's newest events as JSON with the bearer token", () async {
+      late http.BaseRequest sent;
+      final client = clientFor((request) async {
+        sent = request;
+        return http.StreamedResponse(bytes([page([])]), 200);
+      });
+
+      await client.eventLog(deviceId: 'light 1');
+
+      expect(sent.method, 'GET');
+      expect(
+        sent.url,
+        Uri.parse('http://hearth.local:8080/api/eventlog?deviceId=light+1&limit=50'),
+      );
+      expect(sent.headers['Authorization'], 'Bearer secret');
+      expect(sent.headers['Accept'], 'application/json');
+    });
+
+    test('requests the events before the cursor', () async {
+      late http.BaseRequest sent;
+      final client = clientFor((request) async {
+        sent = request;
+        return http.StreamedResponse(bytes([page([])]), 200);
+      });
+
+      await client.eventLog(deviceId: 'light-1', before: 42, limit: 10);
+
+      expect(sent.url.queryParameters, {'deviceId': 'light-1', 'before': '42', 'limit': '10'});
+    });
+
+    test('parses the events and the cursor of the older page', () async {
+      final client = clientStreaming(
+        bytes([
+          page([logged(2), logged(1)], nextBefore: 1),
+        ]),
+      );
+
+      final result = await client.eventLog(deviceId: 'light-1');
+
+      expect(result.events.map((e) => e.id), [2, 1]);
+      expect(result.events.first, isA<PropertyChangedEvent>());
+      expect(result.nextBefore, 1);
+    });
+
+    test('has no cursor on the oldest page', () async {
+      final client = clientStreaming(
+        bytes([
+          page([logged(1)]),
+        ]),
+      );
+
+      final result = await client.eventLog(deviceId: 'light-1');
+
+      expect(result.nextBefore, isNull);
+    });
+
+    test('skips malformed and unknown events but keeps the others', () async {
+      final client = clientStreaming(
+        bytes([
+          page([
+            logged(3),
+            {'id': 2, 'at': '2026-12-07T21:00:00Z', 'type': 'propertyChanged'},
+            {'id': 1, 'at': '2026-12-07T21:00:00Z', 'type': 'flowStarted'},
+          ]),
+        ]),
+      );
+
+      final result = await client.eventLog(deviceId: 'light-1');
+
+      expect(result.events.map((e) => e.id), [3]);
+    });
+
+    test('throws a HearthClientException for a non-200 response', () async {
+      final client = clientFor(
+        (_) async => http.StreamedResponse(
+          Stream.value(utf8.encode('limit must be between 1 and 500')),
+          400,
+          reasonPhrase: 'Bad Request',
+        ),
+      );
+
+      await expectLater(
+        client.eventLog(deviceId: 'light-1'),
+        throwsA(
+          isA<HearthClientException>()
+              .having((e) => e.statusCode, 'statusCode', 400)
+              .having((e) => e.reasonPhrase, 'reasonPhrase', 'Bad Request')
+              .having((e) => e.body, 'body', 'limit must be between 1 and 500'),
+        ),
+      );
+    });
+
+    test('times out when the response stalls', () async {
+      final client = HearthClient(
+        baseUrl: baseUrl,
+        token: 'secret',
+        requestTimeout: const Duration(milliseconds: 10),
+        client: MockClient.streaming(
+          (_, _) async => http.StreamedResponse(Stream<List<int>>.multi((_) {}), 200),
+        ),
+      );
+
+      await expectLater(client.eventLog(deviceId: 'light-1'), throwsA(isA<TimeoutException>()));
+    });
+
+    test('throws on a body without events', () async {
+      final client = clientStreaming(bytes(['{}']));
+
+      await expectLater(client.eventLog(deviceId: 'light-1'), throwsA(isA<TypeError>()));
+    });
+  });
+
+  group('HearthClient.eventLogEvents', () {
+    test("requests the device's event stream with the bearer token", () async {
+      late http.BaseRequest sent;
+      final client = clientFor((request) async {
+        sent = request;
+        return http.StreamedResponse(const Stream.empty(), 200);
+      });
+
+      await client.eventLogEvents(deviceId: 'light 1').drain<void>();
+
+      expect(sent.method, 'GET');
+      expect(sent.url, Uri.parse('http://hearth.local:8080/api/eventlog/events?deviceId=light+1'));
+      expect(sent.headers['Authorization'], 'Bearer secret');
+      expect(sent.headers['Accept'], 'text/event-stream');
+      expect(sent.headers, isNot(contains('Last-Event-ID')));
+    });
+
+    test('continues after the last event id', () async {
+      late http.BaseRequest sent;
+      final client = clientFor((request) async {
+        sent = request;
+        return http.StreamedResponse(const Stream.empty(), 200);
+      });
+
+      await client.eventLogEvents(deviceId: 'light-1', lastEventId: 0).drain<void>();
+
+      expect(sent.headers['Last-Event-ID'], '0');
+    });
+
+    test('parses the events in the order they arrive', () async {
+      final client = clientStreaming(bytes([streamed(logged(1)), streamed(logged(2))]));
+
+      final events = await client.eventLogEvents(deviceId: 'light-1').toList();
+
+      expect(events.map((e) => e.id), [1, 2]);
+      expect(events.first, isA<PropertyChangedEvent>());
+    });
+
+    test('skips malformed and unknown events', () async {
+      final client = clientStreaming(
+        bytes([
+          'data: {oops\n\n',
+          streamed({'id': 2, 'at': '2026-12-07T21:00:00Z', 'type': 'flowStarted'}),
+          streamed(logged(3)),
+        ]),
+      );
+
+      final events = await client.eventLogEvents(deviceId: 'light-1').toList();
+
+      expect(events.map((e) => e.id), [3]);
+    });
+  });
+
   group('HearthClient.close', () {
     test('leaves an injected http client open', () {
       final spy = _SpyClient();
@@ -536,7 +720,7 @@ void main() {
         'Connected, waiting for events',
         'Received a snapshot with 1 devices',
         'light-1 changed on',
-        'Disconnected',
+        'Disconnected from http://hearth.local:8080/api/devices/events',
       ]);
       expect(records.any((r) => r.message.contains('secret')), isFalse);
     });
@@ -555,6 +739,22 @@ void main() {
       expect(records.map((r) => r.message), [
         'Retrieving http://hearth.local:8080/api/groups...',
         'Retrieving http://hearth.local:8080/api/groups... OK, found 1 group(s)',
+      ]);
+      expect(records.any((r) => r.message.contains('secret')), isFalse);
+    });
+
+    test('logs retrieving the event log and never the token', () async {
+      final client = clientStreaming(
+        bytes([
+          page([logged(1)]),
+        ]),
+      );
+
+      await client.eventLog(deviceId: 'light-1');
+
+      expect(records.map((r) => r.message), [
+        'Retrieving http://hearth.local:8080/api/eventlog?deviceId=light-1&limit=50...',
+        'Retrieving http://hearth.local:8080/api/eventlog?deviceId=light-1&limit=50... OK, found 1 event(s)',
       ]);
       expect(records.any((r) => r.message.contains('secret')), isFalse);
     });

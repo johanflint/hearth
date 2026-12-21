@@ -1,22 +1,22 @@
-import 'package:hearth_app/features/devices/list/device_filter.dart';
-import 'package:hearth_app/features/devices/list/device_filter_extension.dart';
 import 'package:hearth_app/theme/dimensions.dart';
 import 'package:material_ui/material_ui.dart';
 
-class DeviceFilterBar extends StatelessWidget {
-  const DeviceFilterBar({
+class FilterBar<T extends Enum> extends StatelessWidget {
+  const FilterBar({
     super.key,
     required this.filters,
     required this.counts,
     required this.selected,
+    required this.label,
     required this.onSelected,
   });
 
   /// The filters to show, in order.
-  final List<DeviceFilter> filters;
-  final Map<DeviceFilter, int> counts;
-  final DeviceFilter selected;
-  final ValueChanged<DeviceFilter> onSelected;
+  final List<T> filters;
+  final Map<T, int> counts;
+  final T selected;
+  final String Function(T) label;
+  final ValueChanged<T> onSelected;
 
   @override
   Widget build(BuildContext context) {
@@ -27,7 +27,7 @@ class DeviceFilterBar extends StatelessWidget {
         children: [
           for (final filter in filters)
             _CountPill(
-              label: filter.toLabel(),
+              label: label(filter),
               count: counts[filter] ?? 0,
               selected: filter == selected,
               onSelected: () => onSelected(filter),

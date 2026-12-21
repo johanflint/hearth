@@ -4,11 +4,13 @@ import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/group.dart';
 import 'package:hearth_app/features/devices/devices_bloc.dart';
 import 'package:hearth_app/features/devices/empty_state.dart';
+import 'package:hearth_app/features/devices/filter_bar.dart';
 import 'package:hearth_app/features/devices/list/device_filter.dart';
-import 'package:hearth_app/features/devices/list/device_filter_bar.dart';
 import 'package:hearth_app/features/devices/list/device_filter_cubit.dart';
+import 'package:hearth_app/features/devices/list/device_filter_extension.dart';
 import 'package:hearth_app/features/devices/list/device_section.dart';
 import 'package:hearth_app/features/devices/list/device_tile.dart';
+import 'package:hearth_app/features/devices/placeholder_card.dart';
 import 'package:hearth_app/theme/dimensions.dart';
 import 'package:hearth_app/theme/hearth_colors.dart';
 import 'package:hearth_app/widgets/clock.dart';
@@ -232,10 +234,11 @@ class _Filters extends StatelessWidget {
     final counts = matchCountsFor(devices, search, unreachableOnly: unreachableOnly);
     final selected = effectiveFilter(type, counts);
 
-    return DeviceFilterBar(
+    return FilterBar(
       filters: availableFilters(counts),
       counts: counts,
       selected: selected,
+      label: (filter) => filter.toLabel(),
       onSelected: context.read<DeviceFilterCubit>().select,
     );
   }
@@ -318,61 +321,12 @@ class _DeviceCard extends StatelessWidget {
   );
 }
 
-/// Placeholder rows in the shape of [DeviceRow], shown until the first snapshot arrives.
-/// The header already says "Connecting…", so this stays quiet: no spinner, no text.
+/// Shown until the first snapshot arrives. The header already says "Connecting…".
 class _Connecting extends StatelessWidget {
   const _Connecting();
 
   @override
-  Widget build(BuildContext context) => ExcludeSemantics(
-    child: Card(
-      margin: EdgeInsets.zero,
-      child: Column(
-        children: [
-          for (final (index, width) in const [140.0, 110.0, 160.0].indexed) ...[
-            if (index > 0) const Divider(height: 1, indent: Spacing.lg, endIndent: Spacing.lg),
-            _PlaceholderRow(nameWidth: width),
-          ],
-        ],
-      ),
-    ),
-  );
-}
-
-class _PlaceholderRow extends StatelessWidget {
-  const _PlaceholderRow({required this.nameWidth});
-
-  final double nameWidth;
-
-  @override
-  Widget build(BuildContext context) {
-    final color = Theme.of(context).colorScheme.surfaceContainerHighest;
-    Widget bar(double width, double height) => DecoratedBox(
-      decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(height / 2)),
-      child: SizedBox(width: width, height: height),
-    );
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: Spacing.lg, vertical: Spacing.md),
-      child: Row(
-        spacing: Spacing.md,
-        children: [
-          DecoratedBox(
-            decoration: BoxDecoration(
-              color: color,
-              borderRadius: BorderRadius.circular(Radii.control),
-            ),
-            child: const SizedBox.square(dimension: 44),
-          ),
-          Column(
-            crossAxisAlignment: .start,
-            spacing: Spacing.sm,
-            children: [bar(nameWidth, 14), bar(72, 10)],
-          ),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => const PlaceholderCard(titleWidths: [140, 110, 160]);
 }
 
 /// Connected, but the server knows no devices.

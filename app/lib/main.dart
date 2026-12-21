@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hearth_app/core/device_repository.dart';
+import 'package:hearth_app/core/event_log_repository.dart';
 import 'package:hearth_app/core/group_repository.dart';
 import 'package:hearth_app/core/hearth_client.dart';
 import 'package:hearth_app/router.dart';
@@ -33,6 +34,7 @@ void main() {
     App(
       deviceRepository: DeviceRepository(client),
       groupRepository: GroupRepository(client),
+      eventLogRepository: EventLogRepository(client),
       router: createRouter(),
     ),
   );
@@ -43,11 +45,13 @@ class App extends StatelessWidget {
     super.key,
     required this.deviceRepository,
     required this.groupRepository,
+    required this.eventLogRepository,
     required this.router,
   });
 
   final DeviceRepository deviceRepository;
   final GroupRepository groupRepository;
+  final EventLogRepository eventLogRepository;
   final GoRouter router;
 
   @override
@@ -56,6 +60,7 @@ class App extends StatelessWidget {
       providers: [
         RepositoryProvider.value(value: deviceRepository),
         RepositoryProvider.value(value: groupRepository),
+        RepositoryProvider.value(value: eventLogRepository),
       ],
       child: MaterialApp.router(
         title: 'Hearth',
