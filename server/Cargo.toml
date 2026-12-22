@@ -57,6 +57,6 @@ flume = "0.12"
 http-body-util = "0.1"
 mockito = "1.7"
 pretty_assertions = "1.4"
-rstest = "0.27"
+rstest = "0.29"
 test-log = { version = "0.2", features = ["trace"] }
 tower = { version = "0.5", features = ["util"] }
