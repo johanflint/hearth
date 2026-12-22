@@ -161,7 +161,7 @@ fn id_set(row: &Row, index: usize) -> rusqlite::Result<BTreeSet<String>> {
 }
 
 fn is_name_conflict(err: &rusqlite::Error) -> bool {
-    matches!(err, rusqlite::Error::SqliteFailure(err, _) if err.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE)
+    err.sqlite_extended_error_code() == Some(rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE)
 }
 
 fn to_revision(revision: i64) -> Result<u64, ZoneRepositoryError> {
@@ -517,9 +517,9 @@ mod tests {
 
         assert!(
             matches!(
-                result,
-                Err(DatabaseError::Sqlite(rusqlite::Error::SqliteFailure(err, _)))
-                    if err.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
+                &result,
+                Err(DatabaseError::Sqlite(err))
+                    if err.sqlite_extended_error_code() == Some(rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE)
             ),
             "got {result:?}"
         );

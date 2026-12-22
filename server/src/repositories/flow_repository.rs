@@ -52,8 +52,8 @@ impl FlowRepository {
 
                 match result {
                     Ok(_) => Ok(0),
-                    #[rustfmt::skip]
-                    Err(rusqlite::Error::SqliteFailure(err, _)) if err.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY =>
+                    Err(err)
+                        if err.sqlite_extended_error_code() == Some(rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY) =>
                     {
                         Err(FlowInsertError::AlreadyExists)
                     }
