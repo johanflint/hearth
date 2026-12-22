@@ -66,7 +66,7 @@ impl TokenRepository {
 }
 
 fn is_name_conflict(err: &rusqlite::Error) -> bool {
-    matches!(err, rusqlite::Error::SqliteFailure(err, _) if err.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE)
+    err.sqlite_extended_error_code() == Some(rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE)
 }
 
 fn row_to_stored_token(row: &Row) -> rusqlite::Result<StoredToken> {

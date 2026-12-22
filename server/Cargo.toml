@@ -5,7 +5,7 @@ edition = "2024"
 rust-version = "1.100.1"
 
 [dependencies]
-rusqlite = { version = "0.40.1", features = ["bundled", "serde_json"] }
+rusqlite = { version = "0.44.0", features = ["bundled", "serde_json"] }
 reqwest = { version = "0.13", features = ["stream", "json", "query"] }
 tokio = { version = "1", features = ["full", "test-util"] }
 tokio-util = "0.7.19"
@@ -14,8 +14,8 @@ tokio-stream = { version = "0.1.17", features = ["fs", "sync"] }
 futures = "0.3" # Needed by reqwest's stream feature
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-metrics = "0.24"
-metrics-exporter-prometheus = { version = "0.18", default-features = false }
+metrics = "0.25"
+metrics-exporter-prometheus = { version = "0.19", default-features = false }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 uuid = { version = "1.28", features = ["v4", "v7"] }
@@ -26,7 +26,7 @@ strum = { version = "0.28", features = ["derive"] }
 cron = "0.17"
 ordered-float = "5.1.0"
 humantime-serde = "1.1.1"
-mdns-sd = "0.21.7"
+mdns-sd = "0.23.1"
 
 # Date and time
 chrono = { version = "0.4", features = ["serde"] }
@@ -53,11 +53,10 @@ serde_path_to_error = "0.1.20"
 clap = { version = "4.6.8", features = ["derive"] }
 
 [dev-dependencies]
-cargo-llvm-cov = "0.9"
 flume = "0.12"
 http-body-util = "0.1"
 mockito = "1.7"
 pretty_assertions = "1.4"
-rstest = "0.27"
+rstest = "0.29"
 test-log = { version = "0.2", features = ["trace"] }
 tower = { version = "0.5", features = ["util"] }

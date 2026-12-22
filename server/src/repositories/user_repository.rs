@@ -78,7 +78,7 @@ impl UserRepository {
 }
 
 fn is_name_conflict(err: &rusqlite::Error) -> bool {
-    matches!(err, rusqlite::Error::SqliteFailure(err, _) if err.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE)
+    err.sqlite_extended_error_code() == Some(rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE)
 }
 
 fn find_user(conn: &Connection, join_filter_query: &str, value: &str) -> rusqlite::Result<Option<StoredUser>> {
