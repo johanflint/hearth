@@ -4,6 +4,7 @@ use serde::Deserialize;
 #[derive(Debug, Deserialize)]
 pub struct ComponentsResult {
     pub components: Vec<Component>,
+    pub total: usize,
 }
 
 #[derive(Debug, Deserialize)]
@@ -12,7 +13,8 @@ pub enum Component {
     Switch { status: SwitchStatus },
     Mqtt { config: MqttConfig, status: MqttStatus },
     PresenceZone { status: PresenceZoneStatus },
-    Unsupported, // ble, cloud, input, sys, wifi, ...
+    Wifi { status: WifiStatus },
+    Unsupported, // ble, cloud, input, sys, ...
 }
 
 #[derive(Debug, Deserialize)]
@@ -35,6 +37,7 @@ impl TryFrom<RawComponent> for Component {
                 status: serde_json::from_value(raw.status)?,
             }),
             "presencezone" => Ok(Self::PresenceZone { status: serde_json::from_value(raw.status)? }),
+            "wifi" => Ok(Self::Wifi { status: serde_json::from_value(raw.status)? }),
             _ => Ok(Self::Unsupported),
         }
     }
@@ -53,6 +56,12 @@ pub struct PresenceZoneStatus {
     pub id: u32,
     pub value: bool, // Whether the zone is occupied
     pub num_objects: u32,
+}
+
+// Wifi, API: https://shelly-api-docs.shelly.cloud/gen2/ComponentsAndServices/WiFi
+#[derive(Debug, PartialEq, Deserialize)]
+pub struct WifiStatus {
+    pub rssi: Option<i64>, // Signal strength in dBm, absent while disconnected
 }
 
 // Mqtt, API: https://shelly-api-docs.shelly.cloud/gen2/ComponentsAndServices/Mqtt
@@ -99,7 +108,33 @@ mod tests {
     fn treats_components_without_a_model_as_unsupported() {
         let unsupported = plus_1_components().components.iter().filter(|c| matches!(c, Component::Unsupported)).count();
 
-        assert_eq!(unsupported, 5); // ble, cloud, input:0, sys, wifi
+        assert_eq!(unsupported, 4); // ble, cloud, input:0, sys
+    }
+
+    #[test]
+    fn deserializes_the_wifi_component_of_a_plus_1() {
+        let result = plus_1_components();
+
+        let wifi = result.components.iter().find_map(|c| match c {
+            Component::Wifi { status } => Some(status),
+            _ => None,
+        });
+
+        assert_eq!(wifi, Some(&WifiStatus { rssi: Some(-78) }));
+    }
+
+    #[test]
+    fn deserializes_a_disconnected_wifi_component_without_a_signal_strength() {
+        let json =
+            r#"{"components":[{"key":"wifi","status":{"sta_ip":null,"status":"disconnected"},"config":{}}],"total":1}"#;
+
+        let result = serde_json::from_str::<ComponentsResult>(json).unwrap();
+
+        assert!(
+            matches!(result.components[..], [Component::Wifi { status: WifiStatus { rssi: None } }]),
+            "got {:?}",
+            result.components
+        );
     }
 
     #[test]
@@ -130,7 +165,7 @@ mod tests {
         let json = r#"{"components":[
             {"key":"presence","status":{"sensor_ver":"1.0"},"config":{}},
             {"key":"presencezone:200","status":{"id":200,"value":true,"num_objects":1},"config":{}},
-            {"key":"presencezone:201","status":{"id":201,"value":false,"num_objects":0},"config":{}}]}"#;
+            {"key":"presencezone:201","status":{"id":201,"value":false,"num_objects":0},"config":{}}],"total":3}"#;
 
         let result = serde_json::from_str::<ComponentsResult>(json).unwrap();
 
@@ -154,7 +189,7 @@ mod tests {
 
     #[test]
     fn fails_when_a_presence_zone_is_malformed() {
-        let json = r#"{"components":[{"key":"presencezone:200","status":{"id":200,"num_objects":1}}]}"#;
+        let json = r#"{"components":[{"key":"presencezone:200","status":{"id":200,"num_objects":1}}],"total":1}"#;
 
         let error = serde_json::from_str::<ComponentsResult>(json).unwrap_err();
 
@@ -163,7 +198,7 @@ mod tests {
 
     #[test]
     fn fails_when_a_supported_component_is_malformed() {
-        let json = r#"{"components":[{"key":"switch:0","status":{"id":0,"source":"init"},"config":{}}]}"#;
+        let json = r#"{"components":[{"key":"switch:0","status":{"id":0,"source":"init"},"config":{}}],"total":1}"#;
 
         let error = serde_json::from_str::<ComponentsResult>(json).unwrap_err();
 
@@ -172,7 +207,7 @@ mod tests {
 
     #[test]
     fn fails_when_the_mqtt_component_has_no_config() {
-        let json = r#"{"components":[{"key":"mqtt","status":{"connected":false}}]}"#;
+        let json = r#"{"components":[{"key":"mqtt","status":{"connected":false}}],"total":1}"#;
 
         let error = serde_json::from_str::<ComponentsResult>(json).unwrap_err();
 

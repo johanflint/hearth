@@ -8,6 +8,7 @@ pub(super) enum UnitView {
     Lux,
     DegreesCelsius,
     Kelvin,
+    DecibelMilliwatts,
     None,
 }
 
@@ -18,6 +19,7 @@ impl From<&Unit> for UnitView {
             Unit::Lux => Self::Lux,
             Unit::DegreesCelsius => Self::DegreesCelsius,
             Unit::Kelvin => Self::Kelvin,
+            Unit::DecibelMilliwatts => Self::DecibelMilliwatts,
             Unit::None => Self::None,
         }
     }

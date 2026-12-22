@@ -45,6 +45,14 @@ pub(super) fn ble_component() -> String {
     r#"{"key":"ble","status":{},"config":{"enable":false}}"#.to_string()
 }
 
+pub(super) fn wifi_component(rssi: Option<i64>) -> String {
+    let status = match rssi {
+        Some(rssi) => serde_json::json!({ "status": "got ip", "rssi": rssi }),
+        None => serde_json::json!({ "status": "disconnected" }),
+    };
+    serde_json::json!({ "key": "wifi", "status": status, "config": {} }).to_string()
+}
+
 pub(super) fn mqtt_component(connected: bool, config: serde_json::Value) -> String {
     serde_json::json!({ "key": "mqtt", "status": { "connected": connected }, "config": config }).to_string()
 }
@@ -55,6 +63,7 @@ fn plus_1_device_info() -> DeviceInfo {
 
 fn parse_components(components: &[String]) -> Vec<Component> {
     let result: ComponentsResult =
-        serde_json::from_str(&format!(r#"{{"components":[{}]}}"#, components.join(","))).unwrap();
+        serde_json::from_str(&format!(r#"{{"components":[{}],"total":{}}}"#, components.join(","), components.len()))
+            .unwrap();
     result.components
 }

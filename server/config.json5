@@ -34,7 +34,8 @@
   "shelly": {
     "enabled": false,
     "client_connection_timeout_ms": 2000,
-    "client_request_timeout_ms": 10000
+    "client_request_timeout_ms": 10000,
+    "wifi_poll_interval_ms": 60000
   },
   // Defaults to the system timezone, set an IANA name to override it
   // "timezone": "Europe/Amsterdam",

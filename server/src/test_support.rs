@@ -43,6 +43,7 @@ impl DeviceBuilder {
             manufacturer: "Signify Netherlands B.V.".to_string(),
             model_id: "Test Model".to_string(),
             product_name: "Hue color lamp".to_string(),
+            software_version: None,
             name: "Test Device".to_string(),
             claimable: true,
             properties: self.properties,

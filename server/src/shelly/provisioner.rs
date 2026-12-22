@@ -338,7 +338,7 @@ mod tests {
                 Matcher::UrlEncoded("keys".to_string(), r#"["mqtt"]"#.to_string()),
                 Matcher::UrlEncoded("include".to_string(), r#"["config","status"]"#.to_string()),
             ]))
-            .with_body(format!(r#"{{"components":[{}]}}"#, mqtt_component(connected, config)))
+            .with_body(format!(r#"{{"components":[{}],"total":1}}"#, mqtt_component(connected, config)))
     }
 
     // Returns the mock unregistered, so the caller can set expectations before `create_async`
@@ -506,7 +506,7 @@ mod tests {
         server
             .mock("GET", "/rpc/Shelly.GetComponents")
             .match_query(Matcher::Any)
-            .with_body(r#"{"components":[]}"#)
+            .with_body(r#"{"components":[],"total":0}"#)
             .create_async()
             .await;
 

@@ -454,6 +454,7 @@ mod tests {
                 manufacturer: "Signify Netherlands B.V.".to_string(),
                 model_id: "LWA004".to_string(),
                 product_name: "Hue filament bulb".to_string(),
+                software_version: Some("1.122.2".to_string()),
                 name: "Woonkamer".to_string(),
                 claimable: true,
                 properties: HashMap::from([
@@ -476,6 +477,7 @@ mod tests {
                 manufacturer: "Signify Netherlands B.V.".to_string(),
                 model_id: "SML004".to_string(),
                 product_name: "Hue outdoor motion sensor".to_string(),
+                software_version: Some("2.85.1".to_string()),
                 name: "Schuur sensor".to_string(),
                 claimable: false,
                 properties: HashMap::from([
@@ -505,6 +507,7 @@ mod tests {
                 manufacturer: "Signify Netherlands B.V.".to_string(),
                 model_id: "RWL021".to_string(),
                 product_name: "Hue dimmer switch".to_string(),
+                software_version: Some("1.1.28573".to_string()),
                 name: "Dimmer".to_string(),
                 claimable: false,
                 properties: HashMap::from([
@@ -528,6 +531,7 @@ mod tests {
                 manufacturer: "Signify Netherlands B.V.".to_string(),
                 model_id: "SOC001".to_string(),
                 product_name: "Hue secure contact sensor".to_string(),
+                software_version: Some("2.67.9".to_string()),
                 name: "Voordeur".to_string(),
                 claimable: false,
                 properties: HashMap::from([

@@ -435,6 +435,10 @@ pub fn evaluate(expression: &Expression, context: &Context) -> Result<Value, Exp
                         property.as_any().downcast_ref::<DateTimeProperty>().unwrap();
                     Ok(illuminance_last_changed_property.value().map(Value::DateTime).unwrap_or(Value::None))
                 }
+                PropertyType::SignalStrength => {
+                    let signal_strength_property = property.as_any().downcast_ref::<NumberProperty>().unwrap();
+                    Ok(signal_strength_property.value().map(Value::Number).unwrap_or(Value::None))
+                }
                 PropertyType::Tampered => {
                     let tampered_property = property.as_any().downcast_ref::<BooleanProperty>().unwrap();
                     Ok(Value::Boolean(tampered_property.value()))

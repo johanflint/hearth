@@ -36,7 +36,6 @@ impl NumberProperty {
         }
     }
 
-    #[allow(dead_code)]
     pub fn as_i64(&self) -> Option<i64> {
         match self.value? {
             Number::PositiveInt(n) => {
@@ -240,6 +239,7 @@ pub enum Unit {
     Lux,
     DegreesCelsius,
     Kelvin,
+    DecibelMilliwatts,
     None,
 }
 
@@ -250,6 +250,7 @@ impl fmt::Display for Unit {
             Unit::Lux => "lx",
             Unit::DegreesCelsius => "°C",
             Unit::Kelvin => "k",
+            Unit::DecibelMilliwatts => "dBm",
             Unit::None => "",
         };
         f.write_str(symbol)

@@ -86,6 +86,7 @@ pub enum PropertyType {
     MotionSensitivity,
     On,
     Presence,
+    SignalStrength,
     Tampered,
     TamperedLastChanged,
     Temperature,

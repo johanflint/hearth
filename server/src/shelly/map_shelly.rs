@@ -1,4 +1,4 @@
-use crate::domain::property::{BooleanProperty, EnumProperty, Property, PropertyType};
+use crate::domain::property::{BooleanProperty, EnumProperty, NumberProperty, Property, PropertyType, Unit};
 use crate::domain::{Connectivity, Device, DeviceType};
 use crate::shelly::domain::{Component, PresenceZoneStatus, SwitchStatus};
 use crate::shelly::integration::ID;
@@ -28,6 +28,11 @@ pub fn map_shelly(probed_device: &ProbedDevice, now: DateTime<Utc>) -> Option<De
         )
         .expect("connectivity status is always one of the declared allowed values"),
     );
+
+    if let Some(signal_strength_property) = map_signal_strength(probed_device) {
+        properties.insert(signal_strength_property.name().to_owned(), signal_strength_property);
+    }
+
     properties.insert(connectivity_property.name().to_owned(), connectivity_property);
 
     let name = match &probed_device.info.name {
@@ -40,6 +45,7 @@ pub fn map_shelly(probed_device: &ProbedDevice, now: DateTime<Utc>) -> Option<De
         manufacturer: "Shelly Europe Ltd.".to_string(),
         model_id: probed_device.info.model.clone(),
         product_name: probed_device.info.app.clone(),
+        software_version: Some(probed_device.info.ver.clone()),
         name,
         claimable: true,
         properties,
@@ -66,7 +72,10 @@ fn map_switch(probed_device: &ProbedDevice) -> Option<MappedProperties> {
 
                 properties.insert(switch_property.name().to_owned(), switch_property);
             }
-            Component::Mqtt { .. } | Component::PresenceZone { .. } | Component::Unsupported => {}
+            Component::Mqtt { .. }
+            | Component::PresenceZone { .. }
+            | Component::Wifi { .. }
+            | Component::Unsupported => {}
         }
     }
 
@@ -92,7 +101,7 @@ fn map_presence_sensor(probed_device: &ProbedDevice) -> Option<MappedProperties>
 
                 properties.insert(presence_property.name().to_owned(), presence_property);
             }
-            Component::Mqtt { .. } | Component::Switch { .. } | Component::Unsupported => {}
+            Component::Mqtt { .. } | Component::Switch { .. } | Component::Wifi { .. } | Component::Unsupported => {}
         }
     }
 
@@ -101,6 +110,19 @@ fn map_presence_sensor(probed_device: &ProbedDevice) -> Option<MappedProperties>
     }
 
     Some(MappedProperties { device_type: DeviceType::PresenceSensor, properties })
+}
+
+fn map_signal_strength(probed_device: &ProbedDevice) -> Option<Box<dyn Property>> {
+    probed_device.components.iter().find_map(|component| match component {
+        Component::Wifi { status } => Some(Box::new(
+            NumberProperty::builder("signalStrength".to_string(), PropertyType::SignalStrength, true)
+                .external_id("wifi")
+                .unit(Unit::DecibelMilliwatts)
+                .negative_int(status.rssi, None, None)
+                .build(),
+        ) as Box<dyn Property>),
+        _ => None,
+    })
 }
 
 #[derive(Debug)]
@@ -112,9 +134,11 @@ struct MappedProperties {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::Number;
     use crate::domain::property::PropertyType;
     use crate::shelly::test_support::{
         PLUS_1_ID, ble_component, presence_zone_component, probed_device, probed_plus_1, switch_component,
+        wifi_component,
     };
     use pretty_assertions::assert_eq;
 
@@ -131,9 +155,38 @@ mod tests {
         assert_eq!(device.manufacturer, "Shelly Europe Ltd.");
         assert_eq!(device.model_id, "SNSW-001X16EU");
         assert_eq!(device.product_name, "Plus1");
+        assert_eq!(device.software_version.as_deref(), Some("1.7.6"));
         assert_eq!(device.name, "Hallway");
         assert_eq!(device.address.as_deref(), Some("192.168.1.35:80"));
-        assert_eq!(device.properties.len(), 2);
+        assert_eq!(device.properties.len(), 3);
+    }
+
+    #[test]
+    fn maps_the_wifi_to_a_readonly_signal_strength_property_with_wifi_as_external_id() {
+        let device = map_shelly(&probed_plus_1(), at()).unwrap();
+
+        let property = device.get_property::<NumberProperty>("signalStrength").unwrap();
+        assert_eq!(property.value(), Some(Number::NegativeInt(-78)));
+        assert_eq!(property.unit(), &Unit::DecibelMilliwatts);
+        assert_eq!(property.property_type(), PropertyType::SignalStrength);
+        assert!(property.readonly());
+        assert_eq!(property.external_id(), Some("wifi"));
+    }
+
+    #[test]
+    fn maps_a_disconnected_wifi_to_a_signal_strength_without_a_value() {
+        let device =
+            map_shelly(&probed_device(PLUS_1_ID, &[switch_component(0, true), wifi_component(None)]), at()).unwrap();
+
+        let property = device.get_property::<NumberProperty>("signalStrength").unwrap();
+        assert_eq!(property.value(), None);
+    }
+
+    #[test]
+    fn maps_a_device_without_wifi_without_a_signal_strength() {
+        let device = map_shelly(&probed_device(PLUS_1_ID, &[switch_component(0, true)]), at()).unwrap();
+
+        assert!(device.get_property::<NumberProperty>("signalStrength").is_none());
     }
 
     #[test]

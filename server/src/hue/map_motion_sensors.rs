@@ -120,6 +120,7 @@ pub fn map_motion_sensors(
                 manufacturer: device_get.product_data.manufacturer_name,
                 model_id: device_get.product_data.model_id,
                 product_name: device_get.product_data.product_name,
+                software_version: Some(device_get.product_data.software_version),
                 name: device_get.metadata.name,
                 claimable: false,
                 properties,

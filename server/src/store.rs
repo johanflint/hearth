@@ -114,7 +114,12 @@ impl Store {
     pub async fn listen(&mut self) {
         while let Some(event) = self.rx.recv().await {
             // Clients refetch all devices, as these events can change, add and remove many at once
-            let devices_discovered = matches!(event, Event::DiscoveredDevices(_) | Event::IntegrationReconciled { .. });
+            let devices_discovered = matches!(
+                event,
+                Event::DiscoveredDevices(_)
+                    | Event::IntegrationReconciled { .. }
+                    | Event::SoftwareVersionChanged { .. }
+            );
             // The previous snapshot still holds the devices as they were before this event
             let previous_devices = Arc::clone(&self.notifier_rx.borrow().devices);
             let changed = self.apply_event(event);
@@ -162,6 +167,16 @@ impl Store {
 
                 counter!(Metric::StoreDeviceDiscoveries.name()).increment(num_devices as u64);
                 gauge!(Metric::StoreDeviceCount.name()).set(self.devices.len() as f64);
+                None
+            }
+            Event::SoftwareVersionChanged { device_id, software_version } => {
+                let Some(device) = self.devices.get_mut(&device_id) else {
+                    warn!(device_id, "⚠️ Received a software version for unknown device '{device_id}'");
+                    return None;
+                };
+                info!(device_id, "🔵 Software version of '{device_id}' changed to '{software_version}'");
+                Arc::make_mut(device).software_version = Some(software_version);
+                // Not a property, so no reactive flows run for it
                 None
             }
             Event::IntegrationReconciled { integration_id, discovery: Discovery { devices, groups, zones } } => {
@@ -1828,6 +1843,37 @@ mod tests {
         assert!(update.snapshot.devices.contains_key("device"));
         assert_eq!(update.changed, None, "reconciled changes must not run reactive flows");
         assert!(matches!(updates_rx.try_recv(), Ok(DeviceUpdate::DevicesDiscovered)));
+    }
+
+    fn software_version_changed(device_id: &str) -> Event {
+        Event::SoftwareVersionChanged { device_id: device_id.to_string(), software_version: "2.0".to_string() }
+    }
+
+    #[tokio::test]
+    async fn software_version_changed_updates_the_device_and_is_sent_to_clients() {
+        let (tx, mut reactive_rx, mut updates_rx) = start_store_with_client();
+        process(&tx, &mut reactive_rx, discovered_device(false)).await;
+        updates_rx.try_recv().unwrap();
+
+        tx.send(software_version_changed("device")).await.unwrap();
+
+        let update = reactive_rx.recv().await.expect("expected a reactive update");
+        assert_eq!(update.snapshot.devices["device"].software_version.as_deref(), Some("2.0"));
+        assert_eq!(update.changed, None, "a software version must not run reactive flows");
+        assert!(matches!(updates_rx.try_recv(), Ok(DeviceUpdate::DevicesDiscovered)));
+    }
+
+    #[tokio::test]
+    async fn software_version_changed_ignores_an_unknown_device() {
+        let (tx, mut reactive_rx) = start_store();
+        tx.send(discovered_device(false)).await.unwrap();
+        reactive_rx.recv().await.unwrap();
+
+        tx.send(software_version_changed("unknown")).await.unwrap();
+
+        let update = reactive_rx.recv().await.expect("expected a reactive update");
+        assert_eq!(update.snapshot.devices.keys().collect::<Vec<_>>(), ["device"]);
+        assert_eq!(update.snapshot.devices["device"].software_version, None);
     }
 
     #[tokio::test]

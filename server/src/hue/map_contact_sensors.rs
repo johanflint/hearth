@@ -76,6 +76,7 @@ pub fn map_contact_sensors(
                 manufacturer: device_get.product_data.manufacturer_name,
                 model_id: device_get.product_data.model_id,
                 product_name: device_get.product_data.product_name,
+                software_version: Some(device_get.product_data.software_version),
                 name: device_get.metadata.name,
                 claimable: false,
                 properties,
@@ -186,6 +187,7 @@ mod tests {
                 manufacturer: "Signify Netherlands B.V.".to_string(),
                 model_id: "SOC001".to_string(),
                 product_name: "Hue secure contact sensor".to_string(),
+                software_version: Some("2.67.9".to_string()),
                 name: "Voordeur".to_string(),
                 claimable: false,
                 properties: HashMap::from([

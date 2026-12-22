@@ -202,6 +202,7 @@ pub struct Shelly {
     enabled: bool,
     client_connection_timeout_ms: u64,
     client_request_timeout_ms: u64,
+    wifi_poll_interval_ms: u64,
 }
 
 impl Shelly {
@@ -215,6 +216,11 @@ impl Shelly {
 
     pub fn client_request_timeout_ms(&self) -> Duration {
         Duration::from_millis(self.client_request_timeout_ms)
+    }
+
+    // A zero interval would panic the poller
+    pub fn wifi_poll_interval_ms(&self) -> Duration {
+        Duration::from_millis(self.wifi_poll_interval_ms.max(1_000))
     }
 }
 
@@ -257,7 +263,12 @@ impl AppConfigBuilder {
                     send_timeout_ms: 100,
                     application_key: "key".to_string(),
                 },
-                shelly: Shelly { enabled: true, client_connection_timeout_ms: 100, client_request_timeout_ms: 100 },
+                shelly: Shelly {
+                    enabled: true,
+                    client_connection_timeout_ms: 100,
+                    client_request_timeout_ms: 100,
+                    wifi_poll_interval_ms: 100,
+                },
                 timezone: Some(Tz::Europe__Amsterdam),
                 location: GeoLocation { latitude: 51.8615899, longitude: 4.3580323, altitude: 0.0 },
             },

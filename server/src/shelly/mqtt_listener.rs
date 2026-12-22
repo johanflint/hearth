@@ -1,8 +1,10 @@
 use crate::domain::property::PropertyLocator;
 use crate::domain::{Connectivity, Event, InitiatedBy, IntegrationError};
 use crate::mqtt::{MqttMessage, MqttService};
-use crate::shelly::domain::{PresenceZoneStatus, SwitchStatus};
+use crate::shelly::domain::{PresenceZoneStatus, SwitchStatus, WifiStatus};
+use crate::shelly::events::wifi_changed;
 use crate::shelly::pending_writes::PendingWrites;
+use crate::shelly::software_version::SoftwareVersionChecker;
 use crate::store::StoreSnapshot;
 use chrono::{DateTime, Utc};
 use std::sync::Arc;
@@ -15,17 +17,20 @@ use tracing::{debug, warn};
 const AVAILABILITY_TOPIC: &str = "online";
 const SWITCH_STATUS_PREFIX: &str = "status/switch:";
 const PRESENCE_ZONE_STATUS_PREFIX: &str = "status/presencezone:";
+const WIFI_STATUS_TOPIC: &str = "status/wifi";
 
 #[derive(Debug, PartialEq)]
 enum ShellyMessage {
     Availability(bool),
     Switch(SwitchStatus),
     PresenceZone(PresenceZoneStatus),
+    Wifi(WifiStatus),
 }
 
 pub fn mqtt_listen(
     mqtt_service: &MqttService,
     pending_writes: Arc<PendingWrites>,
+    version_checker: SoftwareVersionChecker,
     store_rx: WatchReceiver<StoreSnapshot>,
     tx: Sender<Event>,
 ) -> Result<(), IntegrationError> {
@@ -38,6 +43,9 @@ pub fn mqtt_listen(
                     if !store_rx.borrow().devices.contains_key(device_id) {
                         debug!("⚠️ Ignoring message for unknown device '{device_id}'");
                         continue;
+                    }
+                    if message == ShellyMessage::Availability(true) {
+                        version_checker.check(device_id);
                     }
                     let event = to_event(&pending_writes, device_id, &message, Utc::now());
                     if tx.send(event).await.is_err() {
@@ -91,6 +99,7 @@ fn to_event(pending_writes: &PendingWrites, device_id: &str, message: &ShellyMes
                 device_reached: true,
             }
         }
+        ShellyMessage::Wifi(status) => wifi_changed(device_id, status, at),
     }
 }
 
@@ -113,6 +122,7 @@ fn parse(message: &MqttMessage) -> Result<Option<(&str, ShellyMessage)>, ParseEr
         r if r.starts_with(PRESENCE_ZONE_STATUS_PREFIX) => {
             ShellyMessage::PresenceZone(serde_json::from_slice(&message.payload)?)
         }
+        WIFI_STATUS_TOPIC => ShellyMessage::Wifi(serde_json::from_slice(&message.payload)?),
         _ => return Ok(None),
     };
 
@@ -346,7 +356,27 @@ mod tests {
     }
 
     #[rstest]
-    #[case("shelly-1/status/wifi")]
+    #[case::connected(r#"{"sta_ip":"192.168.1.35","status":"got ip","ssid":"Home","rssi":-60}"#, Some(-60))]
+    #[case::disconnected(r#"{"sta_ip":null,"status":"disconnected","ssid":null}"#, None)]
+    fn parse_reads_a_wifi_status(#[case] payload: &'static str, #[case] rssi: Option<i64>) {
+        let message = message("shelly-1/status/wifi", payload);
+
+        let parsed = parse(&message).unwrap();
+
+        assert_eq!(parsed, Some(("shelly-1", ShellyMessage::Wifi(WifiStatus { rssi }))));
+    }
+
+    #[rstest]
+    #[case("{")]
+    #[case(r#"{"rssi":"strong"}"#)]
+    fn parse_rejects_an_invalid_wifi_status(#[case] payload: &'static str) {
+        let message = message("shelly-1/status/wifi", payload);
+        let result = parse(&message);
+
+        assert!(matches!(result, Err(ParseError::Status(_))));
+    }
+
+    #[rstest]
     #[case("shelly-1/status/input:0")]
     #[case("shelly-1/status/switchfoo")]
     #[case("shelly-1/events/rpc")]
