@@ -62,6 +62,10 @@ pub enum Event {
         /// Whether the report proves that the device was reached
         device_reached: bool,
     },
+    SoftwareVersionChanged {
+        device_id: String,
+        software_version: String,
+    },
     DiscoveredGroups(Vec<Group>),
     GroupCreated(Group),
     GroupChanged(GroupChanged),

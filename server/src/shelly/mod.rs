@@ -11,6 +11,7 @@ mod pending_writes;
 mod prober;
 mod provisioner;
 mod registrar;
+mod software_version;
 mod take_new;
 #[cfg(test)]
 mod test_support;

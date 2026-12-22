@@ -4,6 +4,7 @@ use crate::mqtt::{MqttMessage, MqttService};
 use crate::shelly::domain::{PresenceZoneStatus, SwitchStatus, WifiStatus};
 use crate::shelly::events::wifi_changed;
 use crate::shelly::pending_writes::PendingWrites;
+use crate::shelly::software_version::SoftwareVersionChecker;
 use crate::store::StoreSnapshot;
 use chrono::{DateTime, Utc};
 use std::sync::Arc;
@@ -29,6 +30,7 @@ enum ShellyMessage {
 pub fn mqtt_listen(
     mqtt_service: &MqttService,
     pending_writes: Arc<PendingWrites>,
+    version_checker: SoftwareVersionChecker,
     store_rx: WatchReceiver<StoreSnapshot>,
     tx: Sender<Event>,
 ) -> Result<(), IntegrationError> {
@@ -41,6 +43,9 @@ pub fn mqtt_listen(
                     if !store_rx.borrow().devices.contains_key(device_id) {
                         debug!("⚠️ Ignoring message for unknown device '{device_id}'");
                         continue;
+                    }
+                    if message == ShellyMessage::Availability(true) {
+                        version_checker.check(device_id);
                     }
                     let event = to_event(&pending_writes, device_id, &message, Utc::now());
                     if tx.send(event).await.is_err() {
