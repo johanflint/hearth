@@ -77,6 +77,7 @@ mod tests {
             json!({
                 "devices": [{
                     "id": "lamp",
+                    "integrationId": null,
                     "type": "light",
                     "manufacturer": "Signify Netherlands B.V.",
                     "modelId": "Test Model",
@@ -98,6 +99,15 @@ mod tests {
         let body = list_devices_json(vec![device]).await;
 
         assert_eq!(body["devices"][0]["softwareVersion"], json!("1.122.2"));
+    }
+
+    #[tokio::test]
+    async fn list_devices_returns_the_integration_id() {
+        let device = Device { controller_id: Some("hue"), ..device("lamp", "Lamp") };
+
+        let body = list_devices_json(vec![device]).await;
+
+        assert_eq!(body["devices"][0]["integrationId"], json!("hue"));
     }
 
     #[tokio::test]
