@@ -245,13 +245,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     info!("✅  Initialized server");
 
     for integration in &integrations {
-        let Discovery { devices, groups, zones } = integration.discover().await?;
+        let Discovery { devices, groups, zones, gateways } = integration.discover().await?;
         trace!("Discovered devices: {:?}", &devices);
         trace!("Discovered groups: {:?}", &groups);
         trace!("Discovered zones: {:?}", &zones);
+        trace!("Discovered gateways: {:?}", &gateways);
         tx.send(Event::DiscoveredDevices(devices)).await?;
         tx.send(Event::DiscoveredGroups(groups)).await?;
         tx.send(Event::DiscoveredZones(zones)).await?;
+        tx.send(Event::DiscoveredGateways { integration_id: integration.id(), gateways }).await?;
     }
     info!("✅  Discovered all devices");
 

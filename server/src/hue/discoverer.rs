@@ -1,5 +1,5 @@
 use crate::app_config::AppConfig;
-use crate::domain::Discovery;
+use crate::domain::{Discovery, Gateway};
 use crate::hue::domain::{
     ButtonGet, ContactGet, DeviceGet, DevicePowerGet, HueResponse, LightGet, LightLevelGet, MotionGet, RoomGet,
     TamperGet, TemperatureGet, ZigbeeConnectivityGet, ZoneGet,
@@ -12,7 +12,7 @@ use crate::hue::map_remotes::{MapRemotesError, map_remotes};
 use crate::hue::map_rooms::map_rooms;
 use crate::hue::map_zones::{MapZonesError, map_zones};
 use chrono::Utc;
-use reqwest::{Client, StatusCode};
+use reqwest::{Client, StatusCode, Url};
 use serde::de::DeserializeOwned;
 use std::collections::{HashMap, HashSet};
 use thiserror::Error;
@@ -69,6 +69,7 @@ pub async fn discover(client: &Client, config: &AppConfig) -> Result<Discovery, 
 
     let mut device_map = device_response.data.into_iter().map(|device| (device.id.clone(), device)).collect();
 
+    let gateways = map_bridge(&mut device_map, hue_url).into_iter().collect();
     let mut devices = vec![];
     let lights = map_lights(light_response.data, &mut device_map)?;
     let motion_sensors = map_motion_sensors(
@@ -92,7 +93,25 @@ pub async fn discover(client: &Client, config: &AppConfig) -> Result<Discovery, 
         log_unmapped_devices(&device_map);
     }
 
-    Ok(Discovery { devices, groups, zones })
+    Ok(Discovery { devices, groups, zones, gateways })
+}
+
+fn map_bridge(device_map: &mut HashMap<String, DeviceGet>, hue_url: &str) -> Option<Gateway> {
+    let id = device_map
+        .values()
+        .find(|d| d.product_data.product_archetype == "bridge_v2" || d.product_data.product_archetype == "bridge_v3")?
+        .id
+        .clone();
+    let bridge = device_map.remove(&id)?;
+    Some(Gateway {
+        id: bridge.id,
+        name: bridge.metadata.name,
+        manufacturer: bridge.product_data.manufacturer_name,
+        model_id: bridge.product_data.model_id,
+        product_name: bridge.product_data.product_name,
+        software_version: Some(bridge.product_data.software_version),
+        address: Url::parse(hue_url).ok().and_then(|url| url.host_str().map(str::to_string)),
+    })
 }
 
 async fn fetch_resources<T>(client: &Client, hue_url: &str, name: &'static str) -> Result<HueResponse<T>, DiscoverError>
@@ -156,9 +175,11 @@ mod tests {
     };
     use crate::domain::{BatteryState, Connectivity, ContactState, Device, DeviceType, Group, Owner, Zone};
     use crate::hue::client::new_client;
+    use crate::hue::domain::{Metadata, ProductData};
     use crate::hue::integration::ID;
     use chrono::{TimeZone, Timelike, Utc};
     use pretty_assertions::assert_eq;
+    use rstest::rstest;
     use std::collections::{BTreeSet, HashMap};
     use strum::IntoEnumIterator;
 
@@ -596,5 +617,67 @@ mod tests {
 
         mock.assert();
         Ok(())
+    }
+
+    fn device_get(id: &str, product_archetype: &str) -> DeviceGet {
+        DeviceGet {
+            id: id.to_string(),
+            product_data: ProductData {
+                model_id: "BSB002".to_string(),
+                manufacturer_name: "Signify Netherlands B.V.".to_string(),
+                product_name: "Hue Bridge".to_string(),
+                product_archetype: product_archetype.to_string(),
+                certified: true,
+                software_version: "1.68.1968096020".to_string(),
+                hardware_platform_type: None,
+            },
+            metadata: Metadata { name: "Bridge".to_string(), archetype: product_archetype.to_string() },
+        }
+    }
+
+    fn device_map(devices: Vec<DeviceGet>) -> HashMap<String, DeviceGet> {
+        devices.into_iter().map(|device| (device.id.clone(), device)).collect()
+    }
+
+    #[rstest]
+    #[case::bridge_v2("bridge_v2")]
+    #[case::bridge_v3("bridge_v3")]
+    fn map_bridge_maps_the_bridge_and_removes_it_from_the_devices(#[case] product_archetype: &str) {
+        let mut devices = device_map(vec![device_get("bridge", product_archetype), device_get("light", "sultan_bulb")]);
+
+        let gateway = map_bridge(&mut devices, "https://192.168.1.150");
+
+        assert_eq!(
+            gateway,
+            Some(Gateway {
+                id: "bridge".to_string(),
+                name: "Bridge".to_string(),
+                manufacturer: "Signify Netherlands B.V.".to_string(),
+                model_id: "BSB002".to_string(),
+                product_name: "Hue Bridge".to_string(),
+                software_version: Some("1.68.1968096020".to_string()),
+                address: Some("192.168.1.150".to_string()),
+            })
+        );
+        assert_eq!(devices.keys().collect::<Vec<_>>(), ["light"]);
+    }
+
+    #[test]
+    fn map_bridge_returns_none_without_a_bridge() {
+        let mut devices = device_map(vec![device_get("light", "sultan_bulb")]);
+
+        let gateway = map_bridge(&mut devices, "https://192.168.1.150");
+
+        assert_eq!(gateway, None);
+        assert_eq!(devices.keys().collect::<Vec<_>>(), ["light"]);
+    }
+
+    #[test]
+    fn map_bridge_maps_the_bridge_without_an_address_when_the_url_is_invalid() {
+        let mut devices = device_map(vec![device_get("bridge", "bridge_v2")]);
+
+        let gateway = map_bridge(&mut devices, "not a url").expect("expected the bridge");
+
+        assert_eq!(gateway.address, None);
     }
 }

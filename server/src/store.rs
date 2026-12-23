@@ -1,7 +1,7 @@
 use crate::domain::property::{
     BooleanProperty, ColorProperty, DateTimeProperty, EnumProperty, NumberProperty, Property, PropertyLocator,
 };
-use crate::domain::{Device, Discovery, Event, Group, GroupChanged, InitiatedBy, Zone, ZoneChanged};
+use crate::domain::{Device, Discovery, Event, Gateway, Group, GroupChanged, InitiatedBy, Zone, ZoneChanged};
 use crate::event_log;
 use crate::event_log::{EventLogMessage, EventLogSender};
 use crate::metrics::{Metric, ResultOutcomeLabel};
@@ -19,12 +19,15 @@ use tracing::{debug, error, info, instrument, warn};
 pub type DeviceMap = HashMap<String, Arc<Device>>;
 pub type GroupMap = HashMap<String, Arc<Group>>;
 pub type ZoneMap = HashMap<String, Arc<Zone>>;
+/// The gateways per integration, empty when an integration talks to its devices directly
+pub type GatewayMap = HashMap<&'static str, Vec<Arc<Gateway>>>;
 
 #[derive(Default, Clone, Debug)]
 pub struct StoreSnapshot {
     pub devices: Arc<DeviceMap>,
     pub groups: Arc<GroupMap>,
     pub zones: Arc<ZoneMap>,
+    pub gateways: Arc<GatewayMap>,
 }
 
 // Delivered in event order to the reactive flow listener. Unlike the watch
@@ -56,6 +59,7 @@ pub struct Store {
     devices: DeviceMap,
     groups: GroupMap,
     zones: ZoneMap,
+    gateways: GatewayMap,
     rx: Receiver<Event>,
     notifier_tx: WatchSender<StoreSnapshot>,
     notifier_rx: WatchReceiver<StoreSnapshot>,
@@ -88,16 +92,29 @@ impl Store {
         let devices = HashMap::new();
         let groups: GroupMap = groups.into_iter().map(|group| (group.id.clone(), Arc::new(group))).collect();
         let zones: ZoneMap = zones.into_iter().map(|zone| (zone.id.clone(), Arc::new(zone))).collect();
+        let gateways = HashMap::new();
         let snapshot = StoreSnapshot {
             devices: Arc::new(devices.clone()),
             groups: Arc::new(groups.clone()),
             zones: Arc::new(zones.clone()),
+            gateways: Arc::new(gateways.clone()),
         };
         let (notifier_tx, notifier_rx) = watch::channel::<StoreSnapshot>(snapshot);
         let (reactive_tx, reactive_rx) = mpsc::channel::<ReactiveUpdate>(REACTIVE_CHANNEL_CAPACITY);
 
         let (updates_tx, _) = broadcast::channel::<DeviceUpdate>(UPDATES_CHANNEL_CAPACITY);
-        let store = Store { devices, groups, zones, rx, notifier_tx, notifier_rx, reactive_tx, updates_tx, event_log };
+        let store = Store {
+            devices,
+            groups,
+            zones,
+            gateways,
+            rx,
+            notifier_tx,
+            notifier_rx,
+            reactive_tx,
+            updates_tx,
+            event_log,
+        };
         // Returning the receiver makes is impossible to forget to wire it
         (store, reactive_rx)
     }
@@ -117,6 +134,7 @@ impl Store {
             let devices_discovered = matches!(
                 event,
                 Event::DiscoveredDevices(_)
+                    | Event::DiscoveredGateways { .. }
                     | Event::IntegrationReconciled { .. }
                     | Event::SoftwareVersionChanged { .. }
             );
@@ -130,6 +148,7 @@ impl Store {
                 devices: Arc::new(self.devices.clone()),
                 groups: Arc::new(self.groups.clone()),
                 zones: Arc::new(self.zones.clone()),
+                gateways: Arc::new(self.gateways.clone()),
             };
             self.notifier_tx.send(snapshot.clone()).unwrap_or_default();
 
@@ -179,7 +198,10 @@ impl Store {
                 // Not a property, so no reactive flows run for it
                 None
             }
-            Event::IntegrationReconciled { integration_id, discovery: Discovery { devices, groups, zones } } => {
+            Event::IntegrationReconciled {
+                integration_id,
+                discovery: Discovery { devices, groups, zones, gateways },
+            } => {
                 debug!("🔵 Reconciling integration '{integration_id}'...");
                 let num_devices = devices.len();
                 let num_groups = groups.len();
@@ -187,6 +209,7 @@ impl Store {
                 self.devices = reconcile_devices(integration_id, &self.devices, devices, Utc::now());
                 self.groups = reconcile_owned(integration_id, &self.groups, groups);
                 self.zones = reconcile_owned(integration_id, &self.zones, zones);
+                self.gateways.insert(integration_id, gateways.into_iter().map(Arc::new).collect());
                 info!(
                     "🔵 Reconciling integration '{integration_id}'... OK, {num_devices} device(s), {num_groups} group(s), {num_zones} zone(s)"
                 );
@@ -438,6 +461,11 @@ impl Store {
             Event::ZoneRemoved { zone_id } => {
                 self.zones.remove(&zone_id);
                 gauge!(Metric::StoreZoneCount.name()).set(self.zones.len() as f64);
+                None
+            }
+            Event::DiscoveredGateways { integration_id, gateways } => {
+                info!("🔵 Registering {} gateway(s) of integration '{integration_id}'... OK", gateways.len());
+                self.gateways.insert(integration_id, gateways.into_iter().map(Arc::new).collect());
                 None
             }
         }
@@ -1835,13 +1863,23 @@ mod tests {
         let (tx, mut reactive_rx, mut updates_rx) = start_store_with_client();
         let device = Device { controller_id: Some("hue"), ..DeviceBuilder::new("device").build() };
 
-        let discovery = Discovery { devices: vec![device], groups: vec![], zones: vec![] };
+        let discovery = Discovery { devices: vec![device], groups: vec![], zones: vec![], gateways: vec![] };
 
         tx.send(Event::IntegrationReconciled { integration_id: "hue", discovery }).await.unwrap();
 
         let update = reactive_rx.recv().await.expect("expected a reactive update");
         assert!(update.snapshot.devices.contains_key("device"));
         assert_eq!(update.changed, None, "reconciled changes must not run reactive flows");
+        assert!(matches!(updates_rx.try_recv(), Ok(DeviceUpdate::DevicesDiscovered)));
+    }
+
+    #[tokio::test]
+    async fn discovered_gateways_are_sent_to_clients() {
+        let (tx, mut reactive_rx, mut updates_rx) = start_store_with_client();
+
+        let event = Event::DiscoveredGateways { integration_id: "hue", gateways: vec![gateway("bridge")] };
+        process(&tx, &mut reactive_rx, event).await;
+
         assert!(matches!(updates_rx.try_recv(), Ok(DeviceUpdate::DevicesDiscovered)));
     }
 
@@ -1886,6 +1924,7 @@ mod tests {
             devices: vec![],
             groups: vec![group("added", "Added", &["a"])],
             zones: vec![zone("added", "Added", &["a"])],
+            gateways: vec![],
         };
 
         tx.send(Event::IntegrationReconciled { integration_id: "hue", discovery }).await.unwrap();
@@ -1895,6 +1934,52 @@ mod tests {
         let zone_ids: BTreeSet<_> = update.snapshot.zones.keys().map(String::as_str).collect();
         assert_eq!(group_ids, BTreeSet::from(["added", "hearth"]));
         assert_eq!(zone_ids, BTreeSet::from(["added", "hearth"]));
+    }
+
+    fn gateway(id: &str) -> Gateway {
+        Gateway {
+            id: id.to_string(),
+            name: "Bridge".to_string(),
+            manufacturer: "Signify Netherlands B.V.".to_string(),
+            model_id: "BSB002".to_string(),
+            product_name: "Hue Bridge".to_string(),
+            software_version: Some("1.68.1968096020".to_string()),
+            address: Some("192.168.1.150".to_string()),
+        }
+    }
+
+    fn gateway_ids(snapshot: &StoreSnapshot, integration_id: &str) -> Vec<String> {
+        snapshot.gateways[integration_id].iter().map(|gateway| gateway.id.clone()).collect()
+    }
+
+    #[tokio::test]
+    async fn discovered_gateways_are_registered_per_integration() {
+        let (tx, mut reactive_rx) = start_store();
+
+        tx.send(Event::DiscoveredGateways { integration_id: "hue", gateways: vec![gateway("bridge")] }).await.unwrap();
+        tx.send(Event::DiscoveredGateways { integration_id: "shelly", gateways: vec![] }).await.unwrap();
+        reactive_rx.recv().await.unwrap();
+        let update = reactive_rx.recv().await.unwrap();
+
+        assert_eq!(gateway_ids(&update.snapshot, "hue"), ["bridge"]);
+        assert!(gateway_ids(&update.snapshot, "shelly").is_empty());
+        assert_eq!(update.changed, None, "a gateway must not run reactive flows");
+    }
+
+    #[tokio::test]
+    async fn integration_reconciled_replaces_only_the_gateways_of_the_integration() {
+        let (tx, mut reactive_rx) = start_store();
+        tx.send(Event::DiscoveredGateways { integration_id: "hue", gateways: vec![gateway("old")] }).await.unwrap();
+        tx.send(Event::DiscoveredGateways { integration_id: "other", gateways: vec![gateway("other")] }).await.unwrap();
+        reactive_rx.recv().await.unwrap();
+        reactive_rx.recv().await.unwrap();
+        let discovery = Discovery { devices: vec![], groups: vec![], zones: vec![], gateways: vec![gateway("new")] };
+
+        tx.send(Event::IntegrationReconciled { integration_id: "hue", discovery }).await.unwrap();
+        let update = reactive_rx.recv().await.unwrap();
+
+        assert_eq!(gateway_ids(&update.snapshot, "hue"), ["new"]);
+        assert_eq!(gateway_ids(&update.snapshot, "other"), ["other"]);
     }
 
     #[tokio::test]

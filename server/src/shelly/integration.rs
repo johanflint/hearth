@@ -67,7 +67,7 @@ impl Integration for ShellyIntegration {
     }
 
     async fn discover(&self) -> Result<Discovery, IntegrationError> {
-        Ok(Discovery { devices: vec![], groups: vec![], zones: vec![] })
+        Ok(Discovery { devices: vec![], groups: vec![], zones: vec![], gateways: vec![] })
     }
 
     async fn observe(&self, tx: Sender<Event>) -> Result<(), IntegrationError> {
