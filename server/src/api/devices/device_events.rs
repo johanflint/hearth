@@ -40,7 +40,7 @@ fn snapshot_event(device_service: &DeviceService) -> Result<Event, axum::Error> 
 fn update_event(device_service: &DeviceService, update: DeviceUpdate) -> Result<Event, axum::Error> {
     match update {
         DeviceUpdate::PropertyChanged { device, changed } => property_changed_event(device_service, &device, changed),
-        DeviceUpdate::DevicesDiscovered => snapshot_event(device_service),
+        DeviceUpdate::SnapshotChanged => snapshot_event(device_service),
     }
 }
 
@@ -239,7 +239,7 @@ mod tests {
         next_event(&mut body).await;
 
         fixture.snapshot_tx.send(snapshot_with_devices(vec![device("1", "Ceiling"), device("2", "Lamp")])).unwrap();
-        fixture.updates_tx.send(DeviceUpdate::DevicesDiscovered).unwrap();
+        fixture.updates_tx.send(DeviceUpdate::SnapshotChanged).unwrap();
 
         let (name, data) = next_event(&mut body).await;
         assert_eq!(name, "snapshot");

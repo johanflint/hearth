@@ -44,7 +44,7 @@ pub struct ReactiveUpdate {
 #[derive(Clone, Debug)]
 pub enum DeviceUpdate {
     PropertyChanged { device: Arc<Device>, changed: PropertyChange },
-    DevicesDiscovered,
+    SnapshotChanged,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -130,8 +130,8 @@ impl Store {
     #[instrument(skip(self))]
     pub async fn listen(&mut self) {
         while let Some(event) = self.rx.recv().await {
-            // Clients refetch all devices, as these events can change, add and remove many at once
-            let devices_discovered = matches!(
+            // Clients refetch the snapshot, as these events can change, add and remove many devices at once
+            let snapshot_changed = matches!(
                 event,
                 Event::DiscoveredDevices(_)
                     | Event::DiscoveredGateways { .. }
@@ -159,7 +159,7 @@ impl Store {
                     device: Arc::clone(device),
                     changed: change.clone(),
                 }),
-                None if devices_discovered => Some(DeviceUpdate::DevicesDiscovered),
+                None if snapshot_changed => Some(DeviceUpdate::SnapshotChanged),
                 // A group or zone changed, or a property kept its value
                 None => None,
             };
@@ -1855,7 +1855,7 @@ mod tests {
 
         process(&tx, &mut reactive_rx, discovered_device(false)).await;
 
-        assert!(matches!(updates_rx.try_recv(), Ok(DeviceUpdate::DevicesDiscovered)));
+        assert!(matches!(updates_rx.try_recv(), Ok(DeviceUpdate::SnapshotChanged)));
     }
 
     #[tokio::test]
@@ -1870,7 +1870,7 @@ mod tests {
         let update = reactive_rx.recv().await.expect("expected a reactive update");
         assert!(update.snapshot.devices.contains_key("device"));
         assert_eq!(update.changed, None, "reconciled changes must not run reactive flows");
-        assert!(matches!(updates_rx.try_recv(), Ok(DeviceUpdate::DevicesDiscovered)));
+        assert!(matches!(updates_rx.try_recv(), Ok(DeviceUpdate::SnapshotChanged)));
     }
 
     #[tokio::test]
@@ -1880,7 +1880,7 @@ mod tests {
         let event = Event::DiscoveredGateways { integration_id: "hue", gateways: vec![gateway("bridge")] };
         process(&tx, &mut reactive_rx, event).await;
 
-        assert!(matches!(updates_rx.try_recv(), Ok(DeviceUpdate::DevicesDiscovered)));
+        assert!(matches!(updates_rx.try_recv(), Ok(DeviceUpdate::SnapshotChanged)));
     }
 
     fn software_version_changed(device_id: &str) -> Event {
@@ -1898,7 +1898,7 @@ mod tests {
         let update = reactive_rx.recv().await.expect("expected a reactive update");
         assert_eq!(update.snapshot.devices["device"].software_version.as_deref(), Some("2.0"));
         assert_eq!(update.changed, None, "a software version must not run reactive flows");
-        assert!(matches!(updates_rx.try_recv(), Ok(DeviceUpdate::DevicesDiscovered)));
+        assert!(matches!(updates_rx.try_recv(), Ok(DeviceUpdate::SnapshotChanged)));
     }
 
     #[tokio::test]

@@ -158,9 +158,9 @@ mod tests {
         let service = DeviceService::new(snapshot_rx, updates_rx);
 
         let mut subscription = service.subscribe();
-        updates_tx.send(DeviceUpdate::DevicesDiscovered).unwrap();
+        updates_tx.send(DeviceUpdate::SnapshotChanged).unwrap();
 
-        assert!(matches!(subscription.try_recv(), Ok(DeviceUpdate::DevicesDiscovered)));
+        assert!(matches!(subscription.try_recv(), Ok(DeviceUpdate::SnapshotChanged)));
     }
 
     #[test]
@@ -169,7 +169,7 @@ mod tests {
         let (updates_tx, updates_rx) = broadcast::channel(8);
         let service = DeviceService::new(snapshot_rx, updates_rx);
 
-        updates_tx.send(DeviceUpdate::DevicesDiscovered).unwrap();
+        updates_tx.send(DeviceUpdate::SnapshotChanged).unwrap();
         let mut subscription = service.subscribe();
 
         assert!(matches!(subscription.try_recv(), Err(broadcast::error::TryRecvError::Empty)));
@@ -183,9 +183,9 @@ mod tests {
 
         let mut first = service.subscribe();
         let mut second = service.subscribe();
-        updates_tx.send(DeviceUpdate::DevicesDiscovered).unwrap();
+        updates_tx.send(DeviceUpdate::SnapshotChanged).unwrap();
 
-        assert!(matches!(first.try_recv(), Ok(DeviceUpdate::DevicesDiscovered)));
-        assert!(matches!(second.try_recv(), Ok(DeviceUpdate::DevicesDiscovered)));
+        assert!(matches!(first.try_recv(), Ok(DeviceUpdate::SnapshotChanged)));
+        assert!(matches!(second.try_recv(), Ok(DeviceUpdate::SnapshotChanged)));
     }
 }
