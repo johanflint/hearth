@@ -5,8 +5,10 @@ mod devices;
 mod error;
 mod event_log;
 mod flows;
+mod gateway_view;
 mod groups;
 mod health;
+mod integrations;
 mod metrics;
 mod number_view;
 mod owner_view;
@@ -32,6 +34,7 @@ pub fn router(state: ApiState) -> Router {
         .merge(with_access(groups::router(), Permission::ReadLayout, Permission::WriteLayout))
         .merge(with_access(zones::router(), Permission::ReadLayout, Permission::WriteLayout))
         .merge(with_access(presets::router(), Permission::ReadPresets, Permission::WritePresets))
+        .merge(with_permission(integrations::router(), Permission::ReadDevices))
         .merge(with_permission(attention::router(), Permission::ReadAttention))
         .merge(with_permission(event_log::router(), Permission::ReadEventLog))
         .route_layer(from_fn_with_state(state.clone(), auth::authenticate));

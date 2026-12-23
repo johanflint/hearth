@@ -114,73 +114,18 @@ struct ComponentStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::test_support::{Fixture, body_json, create_state_with_database};
+    use crate::api::test_support::{Fixture, body_json, create_state_with_database, stub_integration};
     use crate::database::DatabaseError;
-    use crate::domain::DispatchId;
-    use crate::domain::{Command, CommandFailure, Controller, Discovery, Event, Integration, IntegrationError};
     use crate::flow_registry::FlowRegistry;
-    use async_trait::async_trait;
     use axum::body::Body;
     use axum::http::Request;
     use axum::response::Response;
     use rstest::rstest;
     use serde_json::json;
-    use std::sync::Arc;
-    use tokio::sync::mpsc::Sender;
     use tower::ServiceExt;
 
-    #[derive(Debug)]
-    struct StubIntegration {
-        id: &'static str,
-        status: IntegrationStatus,
-    }
-
-    #[derive(Debug)]
-    struct StubController;
-
-    #[async_trait]
-    impl Controller for StubController {
-        async fn execute(&self, _dispatch_id: DispatchId, _command: Command) -> Result<(), Vec<CommandFailure>> {
-            Ok(())
-        }
-    }
-
-    #[async_trait]
-    impl Integration for StubIntegration {
-        fn id(&self) -> &'static str {
-            self.id
-        }
-
-        fn name(&self) -> &'static str {
-            unimplemented!()
-        }
-
-        fn enabled(&self) -> bool {
-            true
-        }
-
-        async fn discover(&self) -> Result<Discovery, IntegrationError> {
-            unimplemented!()
-        }
-
-        async fn observe(&self, _tx: Sender<Event>) -> Result<(), IntegrationError> {
-            unimplemented!()
-        }
-
-        fn controller(&self) -> Arc<dyn Controller> {
-            Arc::new(StubController)
-        }
-
-        fn status(&self) -> IntegrationStatus {
-            self.status
-        }
-    }
-
     fn with_integrations(mut state: ApiState, integrations: Vec<(&'static str, IntegrationStatus)>) -> ApiState {
-        state.integrations = integrations
-            .into_iter()
-            .map(|(id, status)| Arc::new(StubIntegration { id, status }) as Arc<dyn Integration>)
-            .collect();
+        state.integrations = integrations.into_iter().map(|(id, status)| stub_integration(id, id, status)).collect();
         state
     }
 

@@ -2,7 +2,10 @@ use crate::api::ApiState;
 use crate::attention::AttentionList;
 use crate::core_tasks::CoreTasks;
 use crate::database::{Database, DatabaseError};
-use crate::domain::{Event, Permission, Token};
+use crate::domain::{
+    Command, CommandFailure, Controller, Discovery, DispatchId, Event, Integration, IntegrationError,
+    IntegrationStatus, Permission, Token,
+};
 use crate::event_log::{self, EventLogSender};
 use crate::flow_engine::SchedulerCommand;
 use crate::flow_registry::FlowRegistry;
@@ -15,6 +18,7 @@ use crate::services::{
     AttentionService, DeviceService, EventLogService, FlowService, GroupService, PresetService, ZoneService,
 };
 use crate::store::StoreSnapshot;
+use async_trait::async_trait;
 use axum::response::Response;
 use chrono::{TimeDelta, Utc};
 use http_body_util::BodyExt;
@@ -240,4 +244,61 @@ pub(super) async fn set_preset_revision(database: &Database, id: &str, revision:
         })
         .await
         .expect("set preset revision");
+}
+
+/// An integration that only reports its identity and status, e.g. for the health and integrations endpoints
+pub(super) fn stub_integration(
+    id: &'static str,
+    name: &'static str,
+    status: IntegrationStatus,
+) -> Arc<dyn Integration> {
+    Arc::new(StubIntegration { id, name, status })
+}
+
+#[derive(Debug)]
+struct StubIntegration {
+    id: &'static str,
+    name: &'static str,
+    status: IntegrationStatus,
+}
+
+#[async_trait]
+impl Integration for StubIntegration {
+    fn id(&self) -> &'static str {
+        self.id
+    }
+
+    fn name(&self) -> &'static str {
+        self.name
+    }
+
+    fn enabled(&self) -> bool {
+        true
+    }
+
+    async fn discover(&self) -> Result<Discovery, IntegrationError> {
+        unimplemented!()
+    }
+
+    async fn observe(&self, _tx: mpsc::Sender<Event>) -> Result<(), IntegrationError> {
+        unimplemented!()
+    }
+
+    fn controller(&self) -> Arc<dyn Controller> {
+        Arc::new(StubController)
+    }
+
+    fn status(&self) -> IntegrationStatus {
+        self.status
+    }
+}
+
+#[derive(Debug)]
+struct StubController;
+
+#[async_trait]
+impl Controller for StubController {
+    async fn execute(&self, _dispatch_id: DispatchId, _command: Command) -> Result<(), Vec<CommandFailure>> {
+        Ok(())
+    }
 }
