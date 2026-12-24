@@ -1,5 +1,6 @@
 use crate::api::ApiState;
 use crate::attention::AttentionList;
+use crate::claim_registry::ClaimRegistry;
 use crate::core_tasks::CoreTasks;
 use crate::database::{Database, DatabaseError};
 use crate::domain::{
@@ -182,6 +183,7 @@ fn build_state(
         Arc::new(UserRepository::new(database.clone())),
         Arc::new(core_tasks),
         vec![],
+        Arc::new(ClaimRegistry::default()),
         device_service,
         flow_service,
         group_service,

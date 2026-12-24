@@ -1,6 +1,7 @@
 use crate::api::ApiState;
 use crate::app_config::AppConfig;
 use crate::attention_tracker::AttentionTracker;
+use crate::claim_registry::ClaimRegistry;
 use crate::cli::Cli;
 use crate::core_tasks::CoreTasks;
 use crate::database::Database;
@@ -156,8 +157,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let store_rx = store.notifier();
     let flow_registry_clone = flow_registry.clone();
     let preset_registry_clone = preset_registry.clone();
+    let claim_registry = Arc::new(ClaimRegistry::default());
     let flow_run_environment = FlowRunEnvironment {
         flow_run_reporter: flow_run_reporter.clone(),
+        claim_registry: claim_registry.clone(),
         event_log,
         geo_location: config.geo_location().clone(),
         timezone: config.timezone(),
@@ -233,6 +236,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         user_repository,
         core_tasks,
         integrations.clone(),
+        claim_registry,
         device_service,
         flow_service,
         group_service,

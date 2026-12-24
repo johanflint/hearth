@@ -1,11 +1,11 @@
 use crate::domain::{ClaimMode, Device};
+use chrono::{DateTime, SecondsFormat, Utc};
 use std::collections::HashMap;
 use std::fmt;
 use std::fmt::Formatter;
-use std::sync::{LazyLock, RwLock};
+use std::sync::RwLock;
 use thiserror::Error;
-
-static CLAIM_REGISTRY: LazyLock<ClaimRegistry> = LazyLock::new(ClaimRegistry::default);
+use tokio::sync::broadcast;
 
 #[derive(PartialEq, Debug)]
 pub struct Claim {
@@ -21,10 +21,22 @@ pub enum ClaimOrigin {
     External,
 }
 
+#[derive(Clone, PartialEq, Debug)]
+pub struct ClaimChange {
+    pub device_id: String,
+    pub claim: Option<HeldClaim>, // None means released
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct HeldClaim {
+    pub origin: ClaimOrigin,
+    pub claimed_at: DateTime<Utc>,
+}
+
 #[derive(Debug, PartialEq, Error)]
 pub enum AuthorizeError {
     #[error("claimed by {0}")]
-    Claimed(ClaimOrigin),
+    Claimed(HeldClaim),
     #[error(transparent)]
     NotClaimable(#[from] NotClaimable),
 }
@@ -33,30 +45,55 @@ pub enum AuthorizeError {
 #[error("device is not claimable")]
 pub struct NotClaimable;
 
-#[derive(Default, Debug)]
-struct ClaimRegistry {
-    claims: RwLock<HashMap<String, ClaimOrigin>>,
+pub(crate) const CHANGES_CAPACITY: usize = 64;
+
+#[derive(Debug)]
+pub struct ClaimRegistry {
+    claims: RwLock<HashMap<String, HeldClaim>>,
+    changes: broadcast::Sender<ClaimChange>,
+}
+
+impl Default for ClaimRegistry {
+    fn default() -> Self {
+        Self { claims: RwLock::default(), changes: broadcast::channel(CHANGES_CAPACITY).0 }
+    }
 }
 
 impl ClaimRegistry {
-    fn claim(&self, device: &Device, origin: ClaimOrigin) -> Result<(), NotClaimable> {
+    pub fn claim(&self, device: &Device, origin: ClaimOrigin) -> Result<(), NotClaimable> {
         ensure_claimable(device)?;
-        self.claims.write().unwrap().insert(device.id.clone(), origin);
+        let mut claims = self.claims.write().unwrap();
+        if claims.get(&device.id).is_some_and(|held| held.origin == origin) {
+            return Ok(()); // Already held, keep the original claimed_at
+        }
+
+        let held = HeldClaim { origin, claimed_at: Utc::now() };
+        claims.insert(device.id.clone(), held.clone());
+        // Sent under the lock, so subscribers see the changes in the order they were made
+        let _ = self.changes.send(ClaimChange { device_id: device.id.clone(), claim: Some(held) });
         Ok(())
     }
 
-    fn release(&self, device: &Device) -> Result<(), NotClaimable> {
+    pub fn release(&self, device: &Device) -> Result<(), NotClaimable> {
         ensure_claimable(device)?;
-        self.claims.write().unwrap().remove(&device.id);
+        let mut claims = self.claims.write().unwrap();
+        if claims.remove(&device.id).is_some() {
+            let _ = self.changes.send(ClaimChange { device_id: device.id.clone(), claim: None });
+        }
         Ok(())
     }
 
-    fn claimed_by(&self, device_id: &str) -> Option<ClaimOrigin> {
+    pub fn claimed_by(&self, device_id: &str) -> Option<HeldClaim> {
         self.claims.read().unwrap().get(device_id).cloned()
     }
 
+    /// The claims of all devices, read at once so they are consistent with each other
+    pub fn claims(&self) -> HashMap<String, HeldClaim> {
+        self.claims.read().unwrap().clone()
+    }
+
     /// Applies the claim intent. Ok means writes may be sent, Err means they may not.
-    fn authorize(&self, device: &Device, claim: Option<Claim>) -> Result<(), AuthorizeError> {
+    pub fn authorize(&self, device: &Device, claim: Option<Claim>) -> Result<(), AuthorizeError> {
         match claim {
             Some(Claim { mode: ClaimMode::Claim, origin }) => Ok(self.claim(device, origin)?),
             Some(Claim { mode: ClaimMode::Release, .. }) => Ok(self.release(device)?),
@@ -66,22 +103,14 @@ impl ClaimRegistry {
             },
         }
     }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<ClaimChange> {
+        self.changes.subscribe()
+    }
 }
 
 fn ensure_claimable(device: &Device) -> Result<(), NotClaimable> {
     device.claimable.then_some(()).ok_or(NotClaimable)
-}
-
-pub fn claim(device: &Device, origin: ClaimOrigin) -> Result<(), NotClaimable> {
-    CLAIM_REGISTRY.claim(device, origin)
-}
-
-pub fn release(device: &Device) -> Result<(), NotClaimable> {
-    CLAIM_REGISTRY.release(device)
-}
-
-pub fn authorize(device: &Device, claim: Option<Claim>) -> Result<(), AuthorizeError> {
-    CLAIM_REGISTRY.authorize(device, claim)
 }
 
 impl fmt::Display for ClaimOrigin {
@@ -97,11 +126,19 @@ impl fmt::Display for ClaimOrigin {
     }
 }
 
+impl fmt::Display for HeldClaim {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        write!(f, "{} since {}", self.origin, self.claimed_at.to_rfc3339_opts(SecondsFormat::Secs, true))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_support::DeviceBuilder;
+    use chrono::{TimeDelta, TimeZone};
     use rstest::rstest;
+    use tokio::sync::broadcast::error::TryRecvError;
 
     const DEVICE_ID: &str = "device_id";
     const DEVICE2_ID: &str = "device2_id";
@@ -148,12 +185,27 @@ mod tests {
     }
 
     #[test]
+    fn claims_returns_the_claims_of_all_devices() {
+        let registry = ClaimRegistry::default();
+        registry.claim(&device(DEVICE_ID), flows(&["flow"])).unwrap();
+        registry.claim(&device(DEVICE2_ID), ClaimOrigin::External).unwrap();
+
+        let origins: HashMap<_, _> =
+            registry.claims().into_iter().map(|(device_id, held_claim)| (device_id, held_claim.origin)).collect();
+
+        assert_eq!(
+            origins,
+            HashMap::from([(DEVICE_ID.to_string(), flows(&["flow"])), (DEVICE2_ID.to_string(), ClaimOrigin::External)])
+        );
+    }
+
+    #[test]
     fn authorize_claims_per_device() {
         let registry = ClaimRegistry::default();
         registry.claim(&device(DEVICE_ID), flows(&["flow"])).unwrap();
 
         assert_eq!(registry.authorize(&device(DEVICE2_ID), None), Ok(()));
-        assert_eq!(registry.authorize(&device(DEVICE_ID), None), Err(AuthorizeError::Claimed(flows(&["flow"]))));
+        assert_eq!(blocking_origin(registry.authorize(&device(DEVICE_ID), None)), Some(flows(&["flow"])));
     }
 
     #[test]
@@ -161,10 +213,7 @@ mod tests {
         let registry = ClaimRegistry::default();
         registry.claim(&device(DEVICE_ID), flows(&["dinner", "movie"])).unwrap();
 
-        assert_eq!(
-            registry.authorize(&device(DEVICE_ID), None),
-            Err(AuthorizeError::Claimed(flows(&["dinner", "movie"])))
-        );
+        assert_eq!(blocking_origin(registry.authorize(&device(DEVICE_ID), None)), Some(flows(&["dinner", "movie"])));
     }
 
     #[test]
@@ -174,7 +223,7 @@ mod tests {
         registry.authorize(&device, Some(claim_intent(ClaimMode::Claim, &["dinner"]))).unwrap();
         registry.authorize(&device, Some(claim_intent(ClaimMode::Claim, &["movie"]))).unwrap();
 
-        assert_eq!(registry.claimed_by(DEVICE_ID), Some(flows(&["movie"])));
+        assert_eq!(registry.claimed_by(DEVICE_ID).map(|held_claim| held_claim.origin), Some(flows(&["movie"])));
     }
 
     #[rstest]
@@ -203,7 +252,7 @@ mod tests {
         let device = device(DEVICE_ID);
 
         registry.claim(&device, ClaimOrigin::External).unwrap();
-        assert_eq!(registry.claimed_by(DEVICE_ID), Some(ClaimOrigin::External));
+        assert_eq!(registry.claimed_by(DEVICE_ID).map(|held_claim| held_claim.origin), Some(ClaimOrigin::External));
 
         registry.release(&device).unwrap();
         assert_eq!(registry.claimed_by(DEVICE_ID), None);
@@ -219,11 +268,113 @@ mod tests {
         assert_eq!(registry.claimed_by(DEVICE_ID), None);
     }
 
+    #[test]
+    fn claim_sends_the_new_claim() {
+        let registry = ClaimRegistry::default();
+        let mut rx = registry.subscribe();
+
+        registry.claim(&device(DEVICE_ID), ClaimOrigin::External).unwrap();
+
+        let change = rx.try_recv().unwrap();
+        assert_eq!(change.device_id, DEVICE_ID);
+        assert_eq!(change.claim, registry.claimed_by(DEVICE_ID));
+        assert_eq!(rx.try_recv(), Err(TryRecvError::Empty));
+    }
+
+    #[test]
+    fn claim_by_the_same_origin_sends_nothing_and_keeps_when_it_was_claimed() {
+        let registry = ClaimRegistry::default();
+        let device = device(DEVICE_ID);
+        registry.claim(&device, ClaimOrigin::External).unwrap();
+        let held_claim = registry.claimed_by(DEVICE_ID);
+        let mut rx = registry.subscribe();
+
+        registry.claim(&device, ClaimOrigin::External).unwrap();
+
+        assert_eq!(rx.try_recv(), Err(TryRecvError::Empty));
+        assert_eq!(registry.claimed_by(DEVICE_ID), held_claim);
+    }
+
+    #[test]
+    fn claim_by_another_origin_sends_the_new_claim() {
+        let registry = ClaimRegistry::default();
+        let device = device(DEVICE_ID);
+        registry.claim(&device, ClaimOrigin::External).unwrap();
+        let mut rx = registry.subscribe();
+
+        registry.claim(&device, flows(&["flow"])).unwrap();
+
+        let change = rx.try_recv().unwrap();
+        assert_eq!(change.claim.map(|held_claim| held_claim.origin), Some(flows(&["flow"])));
+    }
+
+    #[test]
+    fn release_sends_that_the_claim_is_released() {
+        let registry = ClaimRegistry::default();
+        let device = device(DEVICE_ID);
+        registry.claim(&device, ClaimOrigin::External).unwrap();
+        let mut rx = registry.subscribe();
+
+        registry.release(&device).unwrap();
+
+        assert_eq!(rx.try_recv(), Ok(ClaimChange { device_id: DEVICE_ID.to_string(), claim: None }));
+    }
+
+    #[test]
+    fn release_of_an_unclaimed_device_sends_nothing() {
+        let registry = ClaimRegistry::default();
+        let mut rx = registry.subscribe();
+
+        registry.release(&device(DEVICE_ID)).unwrap();
+
+        assert_eq!(rx.try_recv(), Err(TryRecvError::Empty));
+    }
+
+    #[test]
+    fn claim_and_release_of_a_device_that_is_not_claimable_send_nothing() {
+        let registry = ClaimRegistry::default();
+        let device = unclaimable_device(DEVICE_ID);
+        let mut rx = registry.subscribe();
+
+        let _ = registry.claim(&device, ClaimOrigin::External);
+        let _ = registry.release(&device);
+
+        assert_eq!(rx.try_recv(), Err(TryRecvError::Empty));
+    }
+
+    #[test]
+    fn authorize_sends_the_changes_of_a_claim_intent() {
+        let registry = ClaimRegistry::default();
+        let device = device(DEVICE_ID);
+        let mut rx = registry.subscribe();
+
+        registry.authorize(&device, Some(claim_intent(ClaimMode::Claim, &["flow"]))).unwrap();
+        registry.authorize(&device, Some(claim_intent(ClaimMode::Release, &["flow"]))).unwrap();
+
+        assert!(rx.try_recv().unwrap().claim.is_some());
+        assert_eq!(rx.try_recv().unwrap().claim, None);
+    }
+
     #[rstest]
     #[case::single_flow(flows(&["dinner"]), "flow 'dinner'")]
     #[case::multiple_flows(flows(&["dinner", "movie"]), "flows 'dinner', 'movie'")]
     #[case::external(ClaimOrigin::External, "an external change")]
     fn claim_origin_display(#[case] origin: ClaimOrigin, #[case] expected: &str) {
         assert_eq!(origin.to_string(), expected);
+    }
+
+    #[test]
+    fn held_claim_display_adds_when_it_was_claimed() {
+        let claimed_at = Utc.with_ymd_and_hms(2026, 12, 24, 14, 9, 12).unwrap() + TimeDelta::milliseconds(345);
+        let held_claim = HeldClaim { origin: ClaimOrigin::External, claimed_at };
+
+        assert_eq!(held_claim.to_string(), "an external change since 2026-12-24T14:09:12Z");
+    }
+
+    fn blocking_origin(result: Result<(), AuthorizeError>) -> Option<ClaimOrigin> {
+        match result {
+            Err(AuthorizeError::Claimed(held_claim)) => Some(held_claim.origin),
+            _ => None,
+        }
     }
 }

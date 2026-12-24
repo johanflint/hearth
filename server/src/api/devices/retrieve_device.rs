@@ -11,11 +11,12 @@ pub(super) async fn retrieve_device(
     State(state): State<ApiState>,
 ) -> Result<Response, Response> {
     let device = state.device_service.retrieve_device(&id).map_err(retrieve_error_response)?;
-    let response = DeviceView::from(device);
+    let claim = state.claim_registry.claimed_by(&device.id);
+    let response = DeviceView::new(device, claim);
     Ok((StatusCode::OK, Json(response)).into_response())
 }
 
-fn retrieve_error_response(err: RetrieveDeviceError) -> Response {
+pub(super) fn retrieve_error_response(err: RetrieveDeviceError) -> Response {
     match err {
         RetrieveDeviceError::NotFound => StatusCode::NOT_FOUND.into_response(),
     }
@@ -27,6 +28,7 @@ mod tests {
     use crate::api::devices::router;
     use crate::api::devices::test_support::{device, state_with_devices};
     use crate::api::test_support::body_json;
+    use crate::claim_registry::ClaimOrigin;
     use crate::domain::property::{BooleanProperty, Property, PropertyType};
     use crate::domain::{Device, DeviceType};
     use crate::test_support::DeviceBuilder;
@@ -62,9 +64,25 @@ mod tests {
                 "softwareVersion": null,
                 "name": "Lamp",
                 "claimable": true,
+                "claim": null,
                 "properties": [],
                 "lastSeen": null,
             })
+        );
+    }
+
+    #[tokio::test]
+    async fn retrieve_device_returns_the_claim_of_the_device() {
+        let lamp = device("lamp", "Lamp");
+        let state = state_with_devices(vec![lamp.clone()]);
+        state.claim_registry.claim(&lamp, ClaimOrigin::External).unwrap();
+        let claimed_at = state.claim_registry.claimed_by("lamp").unwrap().claimed_at;
+
+        let response = call_retrieve_device(state, "lamp").await;
+
+        assert_eq!(
+            body_json(response).await["claim"],
+            json!({ "origin": { "type": "external" }, "claimedAt": claimed_at })
         );
     }
 
