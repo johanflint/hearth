@@ -7,7 +7,15 @@ use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 
 pub(super) async fn list_devices(State(state): State<ApiState>) -> Result<Response, Response> {
-    let devices: Vec<_> = state.device_service.list().into_iter().map(DeviceView::from).collect();
+    let devices: Vec<_> = state
+        .device_service
+        .list()
+        .into_iter()
+        .map(|device| {
+            let claim = state.claim_registry.claimed_by(&device.id);
+            DeviceView::new(device, claim)
+        })
+        .collect();
 
     Ok((StatusCode::OK, Json(ListDevicesResponse { devices })).into_response())
 }
@@ -23,6 +31,7 @@ mod tests {
     use crate::api::devices::router;
     use crate::api::devices::test_support::{device, state_with_devices};
     use crate::api::test_support::{body_json, create_state};
+    use crate::claim_registry::ClaimOrigin;
     use crate::domain::property::{
         BooleanProperty, CartesianCoordinate, DateTimeProperty, EnumProperty, Gamut, NumberProperty, Property,
         PropertyType, Unit,
@@ -85,6 +94,7 @@ mod tests {
                     "softwareVersion": null,
                     "name": "Lamp",
                     "claimable": true,
+                    "claim": null,
                     "properties": [],
                     "lastSeen": null,
                 }]
@@ -118,6 +128,21 @@ mod tests {
         let body = list_devices_json(vec![device]).await;
 
         assert_eq!(body["devices"][0]["lastSeen"], json!("2026-12-07T21:00:00Z"));
+    }
+
+    #[rstest]
+    #[case::external(ClaimOrigin::External, json!({ "type": "external" }))]
+    #[case::flows(ClaimOrigin::Flows(vec!["evening".to_string()]), json!({ "type": "flows", "flowIds": ["evening"] }))]
+    #[tokio::test]
+    async fn list_devices_returns_the_claim_of_the_device(#[case] origin: ClaimOrigin, #[case] expected_origin: Value) {
+        let lamp = device("lamp", "Lamp");
+        let state = state_with_devices(vec![lamp.clone()]);
+        state.claim_registry.claim(&lamp, origin).unwrap();
+        let claimed_at = state.claim_registry.claimed_by("lamp").unwrap().claimed_at;
+
+        let body = body_json(call_list_devices(state).await).await;
+
+        assert_eq!(body["devices"][0]["claim"], json!({ "origin": expected_origin, "claimedAt": claimed_at }));
     }
 
     #[rstest]

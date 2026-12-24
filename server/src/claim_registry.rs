@@ -83,7 +83,7 @@ impl ClaimRegistry {
         Ok(())
     }
 
-    fn claimed_by(&self, device_id: &str) -> Option<HeldClaim> {
+    pub fn claimed_by(&self, device_id: &str) -> Option<HeldClaim> {
         self.claims.read().unwrap().get(device_id).cloned()
     }
 

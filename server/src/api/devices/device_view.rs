@@ -1,5 +1,7 @@
+use crate::api::devices::claim_view::ClaimView;
 use crate::api::devices::device_type_view::DeviceTypeView;
 use crate::api::devices::property_view::PropertyView;
+use crate::claim_registry::HeldClaim;
 use crate::domain::Device;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -17,12 +19,13 @@ pub(super) struct DeviceView {
     pub software_version: Option<String>,
     pub name: String,
     pub claimable: bool,
+    pub claim: Option<ClaimView>,
     pub properties: Vec<PropertyView>,
     pub last_seen: Option<DateTime<Utc>>,
 }
 
-impl From<Arc<Device>> for DeviceView {
-    fn from(device: Arc<Device>) -> Self {
+impl DeviceView {
+    pub(super) fn new(device: Arc<Device>, claim: Option<HeldClaim>) -> Self {
         let mut properties: Vec<_> = device.properties.values().map(|p| PropertyView::from(p.as_ref())).collect();
         properties.sort_by(|a, b| a.name.cmp(&b.name));
         Self {
@@ -35,6 +38,7 @@ impl From<Arc<Device>> for DeviceView {
             software_version: device.software_version.clone(),
             name: device.name.clone(),
             claimable: device.claimable,
+            claim: claim.map(ClaimView::from),
             properties,
             last_seen: device.last_seen,
         }

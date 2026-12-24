@@ -1,3 +1,4 @@
+use crate::claim_registry::ClaimRegistry;
 use crate::core_tasks::CoreTasks;
 use crate::database::Database;
 use crate::domain::Integration;
@@ -15,6 +16,7 @@ pub struct ApiState {
     pub(super) user_repository: Arc<UserRepository>,
     pub(super) core_tasks: Arc<CoreTasks>,
     pub(super) integrations: Arc<[Arc<dyn Integration>]>,
+    pub(super) claim_registry: Arc<ClaimRegistry>,
     pub(super) device_service: Arc<DeviceService>,
     pub(super) flow_service: Arc<FlowService>,
     pub(super) group_service: Arc<GroupService>,
@@ -31,6 +33,7 @@ impl ApiState {
         user_repository: Arc<UserRepository>,
         core_tasks: Arc<CoreTasks>,
         integrations: Vec<Arc<dyn Integration>>,
+        claim_registry: Arc<ClaimRegistry>,
         device_service: Arc<DeviceService>,
         flow_service: Arc<FlowService>,
         group_service: Arc<GroupService>,
@@ -45,6 +48,7 @@ impl ApiState {
             user_repository,
             core_tasks,
             integrations: integrations.into(),
+            claim_registry,
             device_service,
             flow_service,
             group_service,
