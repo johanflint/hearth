@@ -1,8 +1,9 @@
 use crate::api::ApiState;
+use crate::api::devices::claim_view::ClaimView;
 use crate::api::devices::device_view::DeviceView;
 use crate::api::devices::property_view::PropertyView;
 use crate::api::gateway_view::GatewayView;
-use crate::claim_registry::ClaimRegistry;
+use crate::claim_registry::{ClaimChange, ClaimRegistry};
 use crate::domain::Device;
 use crate::services::DeviceService;
 use crate::store::{DeviceUpdate, PropertyChange};
@@ -10,27 +11,38 @@ use axum::extract::State;
 use axum::response::Sse;
 use axum::response::sse::{Event, KeepAlive};
 use chrono::{DateTime, Utc};
-use futures::{Stream, StreamExt, stream};
+use futures::{Stream, StreamExt, future, stream};
 use serde::Serialize;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 
 const SNAPSHOT_EVENT_NAME: &str = "snapshot";
 const PROPERTY_CHANGED_EVENT_NAME: &str = "propertyChanged";
+const CLAIM_CHANGED_EVENT_NAME: &str = "claimChanged";
 
 pub(super) async fn device_events(
     State(state): State<ApiState>,
 ) -> Sse<impl Stream<Item = Result<Event, axum::Error>>> {
     let device_service = state.device_service;
     let claim_registry = state.claim_registry;
-    // Subscribe before reading the devices, so a change in between is sent twice instead of never
-    let rx = device_service.subscribe();
+    // Subscribe before reading the devices and claims, so a change in between is sent twice instead of never
+    let device_updates = BroadcastStream::new(device_service.subscribe())
+        .map(|update| Some(Update::Device(update)))
+        .chain(stream::once(future::ready(None)));
+    let claim_changes = BroadcastStream::new(claim_registry.subscribe()).map(|change| Some(Update::Claim(change)));
     let snapshot = snapshot_event(&device_service, &claim_registry);
 
-    let updates = BroadcastStream::new(rx).map(move |update| match update {
-        Ok(update) => update_event(&device_service, &claim_registry, update),
-        Err(BroadcastStreamRecvError::Lagged(_)) => snapshot_event(&device_service, &claim_registry),
-    });
+    let updates = stream::select(device_updates, claim_changes)
+        // The claim registry outlives the store, so end at the None after the last device update
+        .scan((), |_, update| future::ready(update))
+        .map(move |update| match update {
+            Update::Device(Ok(update)) => update_event(&device_service, &claim_registry, update),
+            Update::Claim(Ok(change)) => claim_changed_event(change),
+            Update::Device(Err(BroadcastStreamRecvError::Lagged(_)))
+            | Update::Claim(Err(BroadcastStreamRecvError::Lagged(_))) => {
+                snapshot_event(&device_service, &claim_registry)
+            }
+        });
 
     Sse::new(stream::once(async move { snapshot }).chain(updates)).keep_alive(KeepAlive::default())
 }
@@ -97,6 +109,16 @@ fn property_changed_event(
     Event::default().event(PROPERTY_CHANGED_EVENT_NAME).json_data(view)
 }
 
+fn claim_changed_event(change: ClaimChange) -> Result<Event, axum::Error> {
+    let view = ClaimChangedView { device_id: change.device_id, claim: change.claim.map(ClaimView::from) };
+    Event::default().event(CLAIM_CHANGED_EVENT_NAME).json_data(view)
+}
+
+enum Update {
+    Device(Result<DeviceUpdate, BroadcastStreamRecvError>),
+    Claim(Result<ClaimChange, BroadcastStreamRecvError>),
+}
+
 #[derive(Debug, Serialize)]
 struct SnapshotView {
     devices: Vec<DeviceView>,
@@ -120,13 +142,20 @@ struct PropertyChangedView {
     last_seen: Option<DateTime<Utc>>,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ClaimChangedView {
+    device_id: String,
+    claim: Option<ClaimView>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::api::devices::router;
     use crate::api::devices::test_support::{device, snapshot_with_devices};
     use crate::api::test_support::{body_json, create_state_with_snapshot};
-    use crate::claim_registry::ClaimOrigin;
+    use crate::claim_registry::{CHANGES_CAPACITY, ClaimOrigin};
     use crate::domain::{Device, Gateway, InitiatedBy};
     use crate::store::StoreSnapshot;
     use crate::test_support::DeviceBuilder;
@@ -401,6 +430,65 @@ mod tests {
 
         assert_eq!(next_event(&mut body).await.0, "snapshot");
         assert_eq!(next_event(&mut body).await.0, "propertyChanged");
+    }
+
+    #[tokio::test]
+    async fn device_events_sends_the_claim_of_a_claimed_device() {
+        let lamp = device("lamp", "Lamp");
+        let fixture = fixture(vec![lamp.clone()]);
+        let claim_registry = Arc::clone(&fixture.state.claim_registry);
+        let mut body = call_device_events(fixture.state).await.into_body();
+        next_event(&mut body).await;
+
+        claim_registry.claim(&lamp, ClaimOrigin::Flows(vec!["evening".to_string()])).unwrap();
+
+        let claimed_at = claim_registry.claimed_by("lamp").unwrap().claimed_at;
+        assert_eq!(
+            next_event(&mut body).await,
+            (
+                "claimChanged".to_string(),
+                json!({
+                    "deviceId": "lamp",
+                    "claim": { "origin": { "type": "flows", "flowIds": ["evening"] }, "claimedAt": claimed_at },
+                })
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn device_events_sends_that_the_claim_of_a_device_is_released() {
+        let lamp = device("lamp", "Lamp");
+        let fixture = fixture(vec![lamp.clone()]);
+        let claim_registry = Arc::clone(&fixture.state.claim_registry);
+        claim_registry.claim(&lamp, ClaimOrigin::External).unwrap();
+        let mut body = call_device_events(fixture.state).await.into_body();
+        next_event(&mut body).await;
+
+        claim_registry.release(&lamp).unwrap();
+
+        assert_eq!(
+            next_event(&mut body).await,
+            ("claimChanged".to_string(), json!({ "deviceId": "lamp", "claim": null }))
+        );
+    }
+
+    #[tokio::test]
+    async fn device_events_sends_a_snapshot_when_the_client_missed_claim_changes() {
+        let lamp = device("lamp", "Lamp");
+        let fixture = fixture(vec![lamp.clone()]);
+        let claim_registry = Arc::clone(&fixture.state.claim_registry);
+        let mut body = call_device_events(fixture.state).await.into_body();
+        next_event(&mut body).await;
+
+        // Twice the changes the channel holds, so the first ones are pushed out before the client reads them
+        for _ in 0..CHANGES_CAPACITY {
+            claim_registry.claim(&lamp, ClaimOrigin::External).unwrap();
+            claim_registry.release(&lamp).unwrap();
+        }
+
+        let (name, data) = next_event(&mut body).await;
+        assert_eq!(name, "snapshot");
+        assert_eq!(data["devices"][0]["claim"], json!(null));
     }
 
     #[tokio::test]
