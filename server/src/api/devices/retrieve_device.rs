@@ -54,6 +54,7 @@ mod tests {
             body_json(response).await,
             json!({
                 "id": "lamp",
+                "integrationId": null,
                 "type": "light",
                 "manufacturer": "Signify Netherlands B.V.",
                 "modelId": "Test Model",

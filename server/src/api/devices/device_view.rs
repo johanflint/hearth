@@ -9,6 +9,7 @@ use std::sync::Arc;
 #[serde(rename_all = "camelCase")]
 pub(super) struct DeviceView {
     pub id: String,
+    pub integration_id: Option<&'static str>,
     pub r#type: DeviceTypeView,
     pub manufacturer: String,
     pub model_id: String,
@@ -26,6 +27,7 @@ impl From<Arc<Device>> for DeviceView {
         properties.sort_by(|a, b| a.name.cmp(&b.name));
         Self {
             id: device.id.clone(),
+            integration_id: device.controller_id,
             r#type: (&device.r#type).into(),
             manufacturer: device.manufacturer.clone(),
             model_id: device.model_id.clone(),

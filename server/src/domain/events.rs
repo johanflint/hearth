@@ -1,6 +1,6 @@
 use crate::domain::device::Device;
 use crate::domain::property::{CartesianCoordinate, Gamut, PropertyLocator};
-use crate::domain::{Discovery, DispatchId, Group, Number, Owner, Zone};
+use crate::domain::{Discovery, DispatchId, Gateway, Group, Number, Owner, Zone};
 use chrono::{DateTime, Utc};
 use std::collections::BTreeSet;
 
@@ -77,6 +77,11 @@ pub enum Event {
     ZoneChanged(ZoneChanged),
     ZoneRemoved {
         zone_id: String,
+    },
+    /// Unlike devices, groups and zones, gateways don't know their integration
+    DiscoveredGateways {
+        integration_id: &'static str,
+        gateways: Vec<Gateway>,
     },
 }
 

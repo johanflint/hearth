@@ -1,3 +1,4 @@
+use crate::domain::gateway::Gateway;
 use crate::domain::{Controller, Device, Event, Group, Zone};
 use async_trait::async_trait;
 use std::error::Error;
@@ -29,6 +30,8 @@ pub struct Discovery {
     pub devices: Vec<Device>,
     pub groups: Vec<Group>,
     pub zones: Vec<Zone>,
+    /// Empty when the integration talks to its devices directly
+    pub gateways: Vec<Gateway>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, strum::Display)]

@@ -149,7 +149,12 @@ mod tests {
         };
         let zones: HashMap<_, _> =
             other_zones.into_iter().chain([downstairs]).map(|zone| (zone.id.clone(), Arc::new(zone))).collect();
-        let snapshot = StoreSnapshot { devices: Arc::new(devices), groups: Arc::new(groups), zones: Arc::new(zones) };
+        let snapshot = StoreSnapshot {
+            devices: Arc::new(devices),
+            groups: Arc::new(groups),
+            zones: Arc::new(zones),
+            ..Default::default()
+        };
         let (store_tx, store_rx) = mpsc::channel(8);
         let (state, database) = create_state_with_store_tx(snapshot, store_tx);
         ZoneRepository::new(database.clone())

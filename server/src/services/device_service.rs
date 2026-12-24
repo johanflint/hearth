@@ -1,6 +1,6 @@
 use super::natural_order::natural_cmp;
 use crate::domain::Device;
-use crate::store::{DeviceUpdate, StoreSnapshot};
+use crate::store::{DeviceUpdate, GatewayMap, StoreSnapshot};
 use std::sync::Arc;
 use thiserror::Error;
 use tokio::sync::broadcast;
@@ -31,6 +31,10 @@ impl DeviceService {
     pub fn retrieve_device(&self, id: &str) -> Result<Arc<Device>, RetrieveDeviceError> {
         self.snapshot_rx.borrow().devices.get(id).cloned().ok_or(RetrieveDeviceError::NotFound)
     }
+
+    pub fn gateways(&self) -> Arc<GatewayMap> {
+        self.snapshot_rx.borrow().gateways.clone()
+    }
 }
 
 #[derive(Debug, Error)]
@@ -42,6 +46,7 @@ pub enum RetrieveDeviceError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::Gateway;
     use crate::test_support::DeviceBuilder;
     use std::collections::HashMap;
     use tokio::sync::watch;
@@ -151,6 +156,57 @@ mod tests {
         assert!(service.retrieve_device("2").is_ok());
     }
 
+    fn snapshot_with_gateways(gateways: Vec<(&'static str, Vec<&str>)>) -> StoreSnapshot {
+        let gateways = gateways
+            .into_iter()
+            .map(|(integration_id, ids)| (integration_id, ids.into_iter().map(|id| Arc::new(gateway(id))).collect()))
+            .collect::<HashMap<_, _>>();
+        StoreSnapshot { gateways: Arc::new(gateways), ..Default::default() }
+    }
+
+    fn gateway(id: &str) -> Gateway {
+        Gateway {
+            id: id.to_string(),
+            name: "Hue Bridge".to_string(),
+            manufacturer: "Signify Netherlands B.V.".to_string(),
+            model_id: "BSB002".to_string(),
+            product_name: "Hue Bridge".to_string(),
+            software_version: None,
+            address: None,
+        }
+    }
+
+    fn gateway_ids(gateways: &GatewayMap, integration_id: &str) -> Vec<String> {
+        gateways[integration_id].iter().map(|gateway| gateway.id.clone()).collect()
+    }
+
+    #[test]
+    fn gateways_returns_nothing_for_an_empty_snapshot() {
+        let (_tx, rx) = watch::channel(StoreSnapshot::default());
+
+        assert!(device_service(rx).gateways().is_empty());
+    }
+
+    #[test]
+    fn gateways_returns_the_gateways_per_integration() {
+        let (_tx, rx) = watch::channel(snapshot_with_gateways(vec![("hue", vec!["bridge"]), ("shelly", vec![])]));
+
+        let gateways = device_service(rx).gateways();
+
+        assert_eq!(gateway_ids(&gateways, "hue"), vec!["bridge"]);
+        assert!(gateway_ids(&gateways, "shelly").is_empty());
+    }
+
+    #[test]
+    fn gateways_follows_the_latest_snapshot() {
+        let (tx, rx) = watch::channel(StoreSnapshot::default());
+        let service = device_service(rx);
+
+        tx.send(snapshot_with_gateways(vec![("hue", vec!["bridge"])])).unwrap();
+
+        assert_eq!(gateway_ids(&service.gateways(), "hue"), vec!["bridge"]);
+    }
+
     #[test]
     fn subscribe_receives_the_updates_sent_after_subscribing() {
         let (_snapshot_tx, snapshot_rx) = watch::channel(StoreSnapshot::default());
@@ -158,9 +214,9 @@ mod tests {
         let service = DeviceService::new(snapshot_rx, updates_rx);
 
         let mut subscription = service.subscribe();
-        updates_tx.send(DeviceUpdate::DevicesDiscovered).unwrap();
+        updates_tx.send(DeviceUpdate::SnapshotChanged).unwrap();
 
-        assert!(matches!(subscription.try_recv(), Ok(DeviceUpdate::DevicesDiscovered)));
+        assert!(matches!(subscription.try_recv(), Ok(DeviceUpdate::SnapshotChanged)));
     }
 
     #[test]
@@ -169,7 +225,7 @@ mod tests {
         let (updates_tx, updates_rx) = broadcast::channel(8);
         let service = DeviceService::new(snapshot_rx, updates_rx);
 
-        updates_tx.send(DeviceUpdate::DevicesDiscovered).unwrap();
+        updates_tx.send(DeviceUpdate::SnapshotChanged).unwrap();
         let mut subscription = service.subscribe();
 
         assert!(matches!(subscription.try_recv(), Err(broadcast::error::TryRecvError::Empty)));
@@ -183,9 +239,9 @@ mod tests {
 
         let mut first = service.subscribe();
         let mut second = service.subscribe();
-        updates_tx.send(DeviceUpdate::DevicesDiscovered).unwrap();
+        updates_tx.send(DeviceUpdate::SnapshotChanged).unwrap();
 
-        assert!(matches!(first.try_recv(), Ok(DeviceUpdate::DevicesDiscovered)));
-        assert!(matches!(second.try_recv(), Ok(DeviceUpdate::DevicesDiscovered)));
+        assert!(matches!(first.try_recv(), Ok(DeviceUpdate::SnapshotChanged)));
+        assert!(matches!(second.try_recv(), Ok(DeviceUpdate::SnapshotChanged)));
     }
 }

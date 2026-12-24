@@ -185,7 +185,12 @@ mod tests {
         };
         let zones: ZoneMap = HashMap::from([(zone.id.clone(), Arc::new(zone))]);
 
-        StoreSnapshot { devices: Arc::new(devices), groups: Arc::new(groups), zones: Arc::new(zones) }
+        StoreSnapshot {
+            devices: Arc::new(devices),
+            groups: Arc::new(groups),
+            zones: Arc::new(zones),
+            ..Default::default()
+        }
     }
 
     fn control_zone(zone_id: &str, claim: Option<ClaimMode>, properties: &[(&str, Value)]) -> ControlZoneAction {

@@ -1,6 +1,7 @@
 use crate::api::ApiState;
 use crate::api::devices::device_view::DeviceView;
 use crate::api::devices::property_view::PropertyView;
+use crate::api::gateway_view::GatewayView;
 use crate::domain::Device;
 use crate::services::DeviceService;
 use crate::store::{DeviceUpdate, PropertyChange};
@@ -34,13 +35,28 @@ pub(super) async fn device_events(
 
 fn snapshot_event(device_service: &DeviceService) -> Result<Event, axum::Error> {
     let devices = device_service.list().into_iter().map(DeviceView::from).collect();
-    Event::default().event(SNAPSHOT_EVENT_NAME).json_data(SnapshotView { devices })
+    let gateways = snapshot_gateways(device_service);
+    Event::default().event(SNAPSHOT_EVENT_NAME).json_data(SnapshotView { devices, gateways })
+}
+
+fn snapshot_gateways(device_service: &DeviceService) -> Vec<SnapshotGatewayView> {
+    let gateways = device_service.gateways();
+    let mut gateways: Vec<_> = gateways
+        .iter()
+        .flat_map(|(integration_id, gateways)| gateways.iter().map(move |gateway| (*integration_id, gateway)))
+        .collect();
+    // The map has no order, and the snapshot must not change without a change in the store
+    gateways.sort_by(|(a_integration, a), (b_integration, b)| (a_integration, &a.id).cmp(&(b_integration, &b.id)));
+    gateways
+        .into_iter()
+        .map(|(integration_id, gateway)| SnapshotGatewayView { integration_id, gateway: gateway.as_ref().into() })
+        .collect()
 }
 
 fn update_event(device_service: &DeviceService, update: DeviceUpdate) -> Result<Event, axum::Error> {
     match update {
         DeviceUpdate::PropertyChanged { device, changed } => property_changed_event(device_service, &device, changed),
-        DeviceUpdate::DevicesDiscovered => snapshot_event(device_service),
+        DeviceUpdate::SnapshotChanged => snapshot_event(device_service),
     }
 }
 
@@ -68,6 +84,15 @@ fn property_changed_event(
 #[derive(Debug, Serialize)]
 struct SnapshotView {
     devices: Vec<DeviceView>,
+    gateways: Vec<SnapshotGatewayView>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SnapshotGatewayView {
+    integration_id: &'static str,
+    #[serde(flatten)]
+    gateway: GatewayView,
 }
 
 #[derive(Debug, Serialize)]
@@ -85,7 +110,7 @@ mod tests {
     use crate::api::devices::router;
     use crate::api::devices::test_support::{device, snapshot_with_devices};
     use crate::api::test_support::{body_json, create_state_with_snapshot};
-    use crate::domain::{Device, InitiatedBy};
+    use crate::domain::{Device, Gateway, InitiatedBy};
     use crate::store::StoreSnapshot;
     use crate::test_support::DeviceBuilder;
     use axum::body::Body;
@@ -94,6 +119,7 @@ mod tests {
     use chrono::TimeZone;
     use http_body_util::BodyExt;
     use serde_json::{Value, json};
+    use std::collections::HashMap;
     use std::sync::Arc;
     use std::time::Duration;
     use tokio::sync::{broadcast, watch};
@@ -108,11 +134,10 @@ mod tests {
 
     /// The API state with the devices in the store, and control over the updates its clients receive
     fn fixture(devices: Vec<Device>) -> Fixture {
-        fixture_with_capacity(devices, 8)
+        fixture_with_snapshot(snapshot_with_devices(devices), 8)
     }
 
-    fn fixture_with_capacity(devices: Vec<Device>, capacity: usize) -> Fixture {
-        let snapshot = snapshot_with_devices(devices);
+    fn fixture_with_snapshot(snapshot: StoreSnapshot, capacity: usize) -> Fixture {
         let (snapshot_tx, snapshot_rx) = watch::channel(snapshot.clone());
         let (updates_tx, updates_rx) = broadcast::channel(capacity);
         let mut state = create_state_with_snapshot(snapshot);
@@ -143,6 +168,26 @@ mod tests {
         DeviceBuilder::new("lamp").with_boolean_property("on", on).build()
     }
 
+    fn gateway(id: &str) -> Gateway {
+        Gateway {
+            id: id.to_string(),
+            name: "Hue Bridge".to_string(),
+            manufacturer: "Signify Netherlands B.V.".to_string(),
+            model_id: "BSB002".to_string(),
+            product_name: "Hue Bridge".to_string(),
+            software_version: Some("1.68.1968096020".to_string()),
+            address: Some("192.168.1.150".to_string()),
+        }
+    }
+
+    fn snapshot_with_gateways(gateways: Vec<(&'static str, Vec<Gateway>)>) -> StoreSnapshot {
+        let gateways = gateways
+            .into_iter()
+            .map(|(integration_id, gateways)| (integration_id, gateways.into_iter().map(Arc::new).collect()))
+            .collect::<HashMap<_, _>>();
+        StoreSnapshot { gateways: Arc::new(gateways), ..Default::default() }
+    }
+
     fn property_changed(device: Device, property_id: &str) -> DeviceUpdate {
         DeviceUpdate::PropertyChanged {
             changed: PropertyChange {
@@ -167,18 +212,56 @@ mod tests {
     async fn device_events_starts_with_an_empty_snapshot_without_devices() {
         let mut body = call_device_events(fixture(vec![]).state).await.into_body();
 
-        assert_eq!(next_event(&mut body).await, ("snapshot".to_string(), json!({ "devices": [] })));
+        assert_eq!(next_event(&mut body).await, ("snapshot".to_string(), json!({ "devices": [], "gateways": [] })));
     }
 
     #[tokio::test]
-    async fn device_events_starts_with_a_snapshot_like_the_device_list() {
+    async fn device_events_starts_with_a_snapshot_with_the_devices_like_the_device_list() {
         let fixture = fixture(vec![device("2", "Lamp"), device("1", "Ceiling"), lamp(true)]);
         let list_request = Request::builder().method("GET").uri("/api/devices").body(Body::empty()).unwrap();
         let list = body_json(router().with_state(fixture.state.clone()).oneshot(list_request).await.unwrap()).await;
 
         let mut body = call_device_events(fixture.state).await.into_body();
 
-        assert_eq!(next_event(&mut body).await, ("snapshot".to_string(), list));
+        assert_eq!(next_event(&mut body).await.1["devices"], list["devices"]);
+    }
+
+    #[tokio::test]
+    async fn device_events_starts_with_a_snapshot_with_the_gateways_and_their_integration() {
+        let fixture = fixture_with_snapshot(snapshot_with_gateways(vec![("hue", vec![gateway("bridge")])]), 8);
+
+        let mut body = call_device_events(fixture.state).await.into_body();
+
+        assert_eq!(
+            next_event(&mut body).await.1["gateways"],
+            json!([{
+                "integrationId": "hue",
+                "id": "bridge",
+                "name": "Hue Bridge",
+                "manufacturer": "Signify Netherlands B.V.",
+                "modelId": "BSB002",
+                "productName": "Hue Bridge",
+                "softwareVersion": "1.68.1968096020",
+                "address": "192.168.1.150"
+            }])
+        );
+    }
+
+    #[tokio::test]
+    async fn device_events_sorts_the_gateways_by_integration_and_id() {
+        let snapshot = snapshot_with_gateways(vec![
+            ("shelly", vec![gateway("a")]),
+            ("hue", vec![gateway("c"), gateway("b")]),
+            ("other", vec![]),
+        ]);
+        let fixture = fixture_with_snapshot(snapshot, 8);
+
+        let mut body = call_device_events(fixture.state).await.into_body();
+
+        let gateways = next_event(&mut body).await.1["gateways"].clone();
+        let ids: Vec<_> =
+            gateways.as_array().unwrap().iter().map(|g| (g["integrationId"].clone(), g["id"].clone())).collect();
+        assert_eq!(ids, vec![(json!("hue"), json!("b")), (json!("hue"), json!("c")), (json!("shelly"), json!("a"))]);
     }
 
     #[tokio::test]
@@ -239,12 +322,26 @@ mod tests {
         next_event(&mut body).await;
 
         fixture.snapshot_tx.send(snapshot_with_devices(vec![device("1", "Ceiling"), device("2", "Lamp")])).unwrap();
-        fixture.updates_tx.send(DeviceUpdate::DevicesDiscovered).unwrap();
+        fixture.updates_tx.send(DeviceUpdate::SnapshotChanged).unwrap();
 
         let (name, data) = next_event(&mut body).await;
         assert_eq!(name, "snapshot");
         assert_eq!(data["devices"][0]["id"], "1");
         assert_eq!(data["devices"][1]["id"], "2");
+    }
+
+    #[tokio::test]
+    async fn device_events_sends_a_snapshot_with_the_gateways_when_they_are_discovered() {
+        let fixture = fixture(vec![]);
+        let mut body = call_device_events(fixture.state).await.into_body();
+        next_event(&mut body).await;
+
+        fixture.snapshot_tx.send(snapshot_with_gateways(vec![("hue", vec![gateway("bridge")])])).unwrap();
+        fixture.updates_tx.send(DeviceUpdate::SnapshotChanged).unwrap();
+
+        let (name, data) = next_event(&mut body).await;
+        assert_eq!(name, "snapshot");
+        assert_eq!(data["gateways"][0]["id"], "bridge");
     }
 
     #[tokio::test]
@@ -262,7 +359,7 @@ mod tests {
 
     #[tokio::test]
     async fn device_events_sends_a_snapshot_when_the_client_missed_updates() {
-        let fixture = fixture_with_capacity(vec![lamp(false)], 1);
+        let fixture = fixture_with_snapshot(snapshot_with_devices(vec![lamp(false)]), 1);
         let mut body = call_device_events(fixture.state).await.into_body();
         next_event(&mut body).await;
 

@@ -93,7 +93,12 @@ mod tests {
         let groups: HashMap<_, _> = group_ids.iter().map(|id| (id.to_string(), Arc::new(group(id)))).collect();
         let devices: HashMap<_, _> =
             device_ids.iter().map(|id| (id.to_string(), Arc::new(DeviceBuilder::new(id).build()))).collect();
-        let snapshot = StoreSnapshot { zones: Arc::new(zones), groups: Arc::new(groups), devices: Arc::new(devices) };
+        let snapshot = StoreSnapshot {
+            zones: Arc::new(zones),
+            groups: Arc::new(groups),
+            devices: Arc::new(devices),
+            ..Default::default()
+        };
         let (store_tx, store_rx) = mpsc::channel(8);
         let (state, database) = create_state_with_store_tx(snapshot, store_tx);
         Fixture { state, database, store_rx }
