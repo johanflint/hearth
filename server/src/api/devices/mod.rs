@@ -1,9 +1,10 @@
 use crate::api::ApiState;
 use crate::api::devices::device_events::device_events;
 use crate::api::devices::list_devices::list_devices;
+use crate::api::devices::release_claim::release_claim;
 use crate::api::devices::retrieve_device::retrieve_device;
 use axum::Router;
-use axum::routing::get;
+use axum::routing::{delete, get};
 
 mod device_events;
 mod device_type_view;
@@ -11,6 +12,7 @@ mod device_view;
 mod list_devices;
 mod property_type_view;
 mod property_view;
+mod release_claim;
 mod retrieve_device;
 #[cfg(test)]
 mod test_support;
@@ -21,4 +23,5 @@ pub fn router() -> Router<ApiState> {
         .route("/api/devices", get(list_devices))
         .route("/api/devices/events", get(device_events))
         .route("/api/devices/{id}", get(retrieve_device))
+        .route("/api/devices/{id}/claim", delete(release_claim))
 }

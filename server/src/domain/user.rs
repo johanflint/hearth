@@ -21,6 +21,7 @@ impl User {
 #[strum(serialize_all = "camelCase")]
 pub enum Permission {
     ReadDevices,
+    WriteDevices,
     ReadFlows,
     WriteFlows,
     ReadPresets,
@@ -67,6 +68,7 @@ mod tests {
     // The strings are persisted, so changing one requires a migration
     #[rstest]
     #[case::read_devices(Permission::ReadDevices, "readDevices")]
+    #[case::write_devices(Permission::WriteDevices, "writeDevices")]
     #[case::read_flows(Permission::ReadFlows, "readFlows")]
     #[case::write_flows(Permission::WriteFlows, "writeFlows")]
     #[case::read_presets(Permission::ReadPresets, "readPresets")]

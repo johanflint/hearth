@@ -31,7 +31,7 @@ pub fn router(state: ApiState) -> Router {
     let public = Router::new().merge(health::router()).merge(metrics::router());
 
     let protected = Router::new()
-        .merge(with_permission(devices::router(), Permission::ReadDevices))
+        .merge(with_access(devices::router(), Permission::ReadDevices, Permission::WriteDevices))
         .merge(with_permission(claims::router(), Permission::ReadDevices))
         .merge(with_access(flows::router(), Permission::ReadFlows, Permission::WriteFlows))
         .merge(with_access(groups::router(), Permission::ReadLayout, Permission::WriteLayout))
@@ -59,13 +59,17 @@ mod tests {
     use crate::api::test_support::{create_state_with_database, insert_user_with_token};
     use crate::flow_registry::FlowRegistry;
     use axum::body::Body;
-    use axum::http::{Request, StatusCode, header};
+    use axum::http::{Method, Request, StatusCode, header};
     use rstest::rstest;
     use tower::ServiceExt;
 
     async fn get(uri: &str, permissions: Option<&[Permission]>) -> StatusCode {
+        send(Method::GET, uri, permissions).await
+    }
+
+    async fn send(method: Method, uri: &str, permissions: Option<&[Permission]>) -> StatusCode {
         let (fixture, database) = create_state_with_database(FlowRegistry::new(vec![]));
-        let mut request = Request::builder().uri(uri);
+        let mut request = Request::builder().method(method).uri(uri);
         if let Some(permissions) = permissions {
             request = request.header(header::AUTHORIZATION, insert_user_with_token(&database, permissions).await);
         }
@@ -107,6 +111,15 @@ mod tests {
     async fn protected_routes_need_their_read_permission(#[case] uri: &str, #[case] permission: Permission) {
         assert_eq!(get(uri, Some(&[permission])).await, StatusCode::OK);
         assert_eq!(get(uri, Some(&[])).await, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn releasing_a_claim_needs_the_write_devices_permission() {
+        let uri = "/api/devices/lamp/claim";
+
+        // Not found instead of forbidden, as the request passed the permission check without a device
+        assert_eq!(send(Method::DELETE, uri, Some(&[Permission::WriteDevices])).await, StatusCode::NOT_FOUND);
+        assert_eq!(send(Method::DELETE, uri, Some(&[Permission::ReadDevices])).await, StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]

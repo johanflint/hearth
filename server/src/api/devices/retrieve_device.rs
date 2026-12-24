@@ -16,7 +16,7 @@ pub(super) async fn retrieve_device(
     Ok((StatusCode::OK, Json(response)).into_response())
 }
 
-fn retrieve_error_response(err: RetrieveDeviceError) -> Response {
+pub(super) fn retrieve_error_response(err: RetrieveDeviceError) -> Response {
     match err {
         RetrieveDeviceError::NotFound => StatusCode::NOT_FOUND.into_response(),
     }
