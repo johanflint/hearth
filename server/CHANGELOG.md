@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.7.0 (2026-12-24)
+
+### Features
+
+- Expose the device claims through the API ([#126](https://github.com/johanflint/hearth/pull/126))
+- Expose the gateways of each integration ([#125](https://github.com/johanflint/hearth/pull/125))
+- Expose the software version and signal strength of devices ([#123](https://github.com/johanflint/hearth/pull/123))
+- Type the event log values ([#121](https://github.com/johanflint/hearth/pull/121))
+- Add the event log API ([#117](https://github.com/johanflint/hearth/pull/117))
+- Add the event log ([#116](https://github.com/johanflint/hearth/pull/116))
+- Sort devices, groups, and zones naturally by name ([#112](https://github.com/johanflint/hearth/pull/112))
+
+### Bug Fixes
+
+- Reconcile Hue devices, groups and zones after an SSE reconnect ([#118](https://github.com/johanflint/hearth/pull/118))
+
+### Build System
+
+- Upgrade server dependencies ([#124](https://github.com/johanflint/hearth/pull/124))
+- Move the server into server/ and release it as a monorepo component ([#105](https://github.com/johanflint/hearth/pull/105))
+
 ## v0.6.0 (2026-11-24)
 
 ### Features
