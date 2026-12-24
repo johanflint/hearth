@@ -6,6 +6,7 @@ import 'package:hearth_app/domain/property_key.dart';
 import 'package:hearth_app/features/devices/connectivity_dot.dart';
 import 'package:hearth_app/features/devices/detail/contact_sensor_overview.dart';
 import 'package:hearth_app/features/devices/detail/events_tab.dart';
+import 'package:hearth_app/features/devices/detail/integration_tab.dart';
 import 'package:hearth_app/features/devices/detail/light_overview.dart';
 import 'package:hearth_app/features/devices/detail/motion_sensor_overview.dart';
 import 'package:hearth_app/features/devices/detail/presence_sensor_overview.dart';
@@ -49,7 +50,7 @@ class DeviceDetailPage extends StatelessWidget {
               null when status == .live => const _NotFound(),
               null => const _Loading(),
               final device => DefaultTabController(
-                length: 3,
+                length: 4,
                 child: Column(
                   crossAxisAlignment: .stretch,
                   children: [
@@ -71,6 +72,7 @@ class DeviceDetailPage extends StatelessWidget {
                         Tab(text: 'Overview'),
                         Tab(text: 'Properties'),
                         Tab(text: 'Events'),
+                        Tab(text: 'Integration'),
                       ],
                     ),
                     Expanded(
@@ -79,6 +81,7 @@ class DeviceDetailPage extends StatelessWidget {
                           _TabContent(child: _Overview(device: device)),
                           _TabContent(child: PropertiesTab(device: device)),
                           _TabContent(child: EventsTab(device: device)),
+                          _TabContent(child: IntegrationTab(device: device)),
                         ],
                       ),
                     ),
