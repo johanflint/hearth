@@ -1196,7 +1196,7 @@ mod tests {
 
     #[test]
     fn authorize_dispatches_keeps_the_group_device_controller_and_properties() {
-        let device_id = "authorize_device";
+        let device_id = "lamp";
         let snapshot = snapshot_with_device(controlled_device(device_id, Some(STUB_CONTROLLER_ID)));
         let dispatch_map = HashMap::from([(device_id.to_string(), group_command("room", on_command(), &["flow"]))]);
 
@@ -1213,21 +1213,20 @@ mod tests {
 
     #[test]
     fn authorize_dispatches_drops_the_flow_ids_of_skipped_properties() {
-        let device = controlled_device("authorize_partially_writable_device", Some(STUB_CONTROLLER_ID));
+        let device = controlled_device("lamp", Some(STUB_CONTROLLER_ID));
         let mut properties = on_command();
         properties.insert("unknown".to_string(), resolved_property_command(Value::Boolean(true)));
         let dispatch_map = HashMap::from([(device.id.clone(), device_command(properties, &["flow"]))]);
 
         let dispatches = authorize_dispatches(&ClaimRegistry::default(), &snapshot_with_device(device), dispatch_map);
 
-        let dispatch = &dispatches["authorize_partially_writable_device"];
+        let dispatch = &dispatches["lamp"];
         assert_eq!(dispatch.flow_ids, property_flow_ids(&on_command(), &["flow"]));
     }
 
     #[test]
     fn authorize_dispatches_skips_an_unknown_device() {
-        let dispatch_map =
-            HashMap::from([("authorize_unknown_device".to_string(), device_command(on_command(), &["flow"]))]);
+        let dispatch_map = HashMap::from([("lamp".to_string(), device_command(on_command(), &["flow"]))]);
 
         let dispatches = authorize_dispatches(&ClaimRegistry::default(), &StoreSnapshot::default(), dispatch_map);
 
@@ -1236,7 +1235,7 @@ mod tests {
 
     #[test]
     fn authorize_dispatches_skips_a_claimed_device_without_a_claim() {
-        let device = controlled_device("authorize_claimed_device", Some(STUB_CONTROLLER_ID));
+        let device = controlled_device("lamp", Some(STUB_CONTROLLER_ID));
         let claim_registry = ClaimRegistry::default();
         claim_registry.claim(&device, ClaimOrigin::External).unwrap();
         let dispatch_map = HashMap::from([(device.id.clone(), device_command(on_command(), &["flow"]))]);
@@ -1248,7 +1247,7 @@ mod tests {
 
     #[test]
     fn authorize_dispatches_dispatches_a_claimed_device_when_the_flow_claims_it() {
-        let device = controlled_device("authorize_reclaimed_device", Some(STUB_CONTROLLER_ID));
+        let device = controlled_device("lamp", Some(STUB_CONTROLLER_ID));
         let claim_registry = ClaimRegistry::default();
         claim_registry.claim(&device, ClaimOrigin::External).unwrap();
         let dispatch_command = DispatchCommand {
@@ -1261,12 +1260,12 @@ mod tests {
 
         let dispatches = authorize_dispatches(&claim_registry, &snapshot_with_device(device), dispatch_map);
 
-        assert!(dispatches.contains_key("authorize_reclaimed_device"));
+        assert!(dispatches.contains_key("lamp"));
     }
 
     #[test]
     fn authorize_dispatches_skips_an_unclaimable_device_with_a_claim() {
-        let mut device = controlled_device("authorize_unclaimable_device", Some(STUB_CONTROLLER_ID));
+        let mut device = controlled_device("lamp", Some(STUB_CONTROLLER_ID));
         device.claimable = false;
         let dispatch_command = DispatchCommand {
             group_id: None,
@@ -1283,7 +1282,7 @@ mod tests {
 
     #[test]
     fn authorize_dispatches_skips_a_device_without_writable_properties() {
-        let device = controlled_device("authorize_readonly_device", Some(STUB_CONTROLLER_ID));
+        let device = controlled_device("lamp", Some(STUB_CONTROLLER_ID));
         let properties = HashMap::from([("unknown".to_string(), resolved_property_command(Value::Boolean(true)))]);
         let dispatch_map = HashMap::from([(device.id.clone(), device_command(properties, &["flow"]))]);
 
@@ -1298,7 +1297,7 @@ mod tests {
     fn authorize_dispatches_skips_a_device_without_a_registered_controller(
         #[case] controller_id: Option<&'static str>,
     ) {
-        let device = controlled_device("authorize_uncontrolled_device", controller_id);
+        let device = controlled_device("lamp", controller_id);
         let dispatch_map = HashMap::from([(device.id.clone(), device_command(on_command(), &["flow"]))]);
 
         let dispatches = authorize_dispatches(&ClaimRegistry::default(), &snapshot_with_device(device), dispatch_map);
