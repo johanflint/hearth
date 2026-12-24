@@ -289,8 +289,8 @@ fn authorize_dispatches(
         let Some(device) = snapshot.devices.get(&device_id) else { continue };
         match claim_registry.authorize(device, device_command.claim) {
             Ok(()) => {}
-            Err(AuthorizeError::Claimed(origin)) => {
-                info!(device_id, claimed_by = %origin, "Device '{}' is claimed by {}, skipping writes without a claim", device.name, origin);
+            Err(AuthorizeError::Claimed(held_claim)) => {
+                info!(device_id, claimed_by = %held_claim, "Device '{}' is claimed by {}, skipping writes without a claim", device.name, held_claim);
                 continue;
             }
             Err(AuthorizeError::NotClaimable(_)) => {

@@ -84,7 +84,7 @@ mod tests {
 
     fn claimed_by(claim_registry: &ClaimRegistry, device: &Device) -> Option<ClaimOrigin> {
         match claim_registry.authorize(device, None) {
-            Err(AuthorizeError::Claimed(origin)) => Some(origin),
+            Err(AuthorizeError::Claimed(held_claim)) => Some(held_claim.origin),
             _ => None,
         }
     }
