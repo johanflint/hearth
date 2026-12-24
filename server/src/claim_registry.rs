@@ -2,10 +2,8 @@ use crate::domain::{ClaimMode, Device};
 use std::collections::HashMap;
 use std::fmt;
 use std::fmt::Formatter;
-use std::sync::{LazyLock, RwLock};
+use std::sync::RwLock;
 use thiserror::Error;
-
-static CLAIM_REGISTRY: LazyLock<ClaimRegistry> = LazyLock::new(ClaimRegistry::default);
 
 #[derive(PartialEq, Debug)]
 pub struct Claim {
@@ -34,18 +32,18 @@ pub enum AuthorizeError {
 pub struct NotClaimable;
 
 #[derive(Default, Debug)]
-struct ClaimRegistry {
+pub struct ClaimRegistry {
     claims: RwLock<HashMap<String, ClaimOrigin>>,
 }
 
 impl ClaimRegistry {
-    fn claim(&self, device: &Device, origin: ClaimOrigin) -> Result<(), NotClaimable> {
+    pub fn claim(&self, device: &Device, origin: ClaimOrigin) -> Result<(), NotClaimable> {
         ensure_claimable(device)?;
         self.claims.write().unwrap().insert(device.id.clone(), origin);
         Ok(())
     }
 
-    fn release(&self, device: &Device) -> Result<(), NotClaimable> {
+    pub fn release(&self, device: &Device) -> Result<(), NotClaimable> {
         ensure_claimable(device)?;
         self.claims.write().unwrap().remove(&device.id);
         Ok(())
@@ -56,7 +54,7 @@ impl ClaimRegistry {
     }
 
     /// Applies the claim intent. Ok means writes may be sent, Err means they may not.
-    fn authorize(&self, device: &Device, claim: Option<Claim>) -> Result<(), AuthorizeError> {
+    pub fn authorize(&self, device: &Device, claim: Option<Claim>) -> Result<(), AuthorizeError> {
         match claim {
             Some(Claim { mode: ClaimMode::Claim, origin }) => Ok(self.claim(device, origin)?),
             Some(Claim { mode: ClaimMode::Release, .. }) => Ok(self.release(device)?),
@@ -70,18 +68,6 @@ impl ClaimRegistry {
 
 fn ensure_claimable(device: &Device) -> Result<(), NotClaimable> {
     device.claimable.then_some(()).ok_or(NotClaimable)
-}
-
-pub fn claim(device: &Device, origin: ClaimOrigin) -> Result<(), NotClaimable> {
-    CLAIM_REGISTRY.claim(device, origin)
-}
-
-pub fn release(device: &Device) -> Result<(), NotClaimable> {
-    CLAIM_REGISTRY.release(device)
-}
-
-pub fn authorize(device: &Device, claim: Option<Claim>) -> Result<(), AuthorizeError> {
-    CLAIM_REGISTRY.authorize(device, claim)
 }
 
 impl fmt::Display for ClaimOrigin {

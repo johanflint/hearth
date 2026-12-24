@@ -1,5 +1,5 @@
 use crate::attention::FlowRunReporter;
-use crate::claim_registry::{AuthorizeError, Claim, ClaimOrigin};
+use crate::claim_registry::{AuthorizeError, Claim, ClaimOrigin, ClaimRegistry};
 use crate::domain::controller_registry::RegisteredController;
 use crate::domain::{ClaimMode, Command, CommandFailure, Device, DispatchId, GeoLocation, controller_registry};
 use crate::event_log::{EventLogMessage, EventLogSender, Origins};
@@ -9,7 +9,7 @@ use crate::flow_engine::{CommandMap, Context, FlowEngineError, FlowExecutionRepo
 use crate::preset_registry::PresetRegistry;
 use crate::scheduler::SchedulerCommand;
 use crate::store::StoreSnapshot;
-use crate::{claim_registry, event_log, flow_engine};
+use crate::{event_log, flow_engine};
 use chrono::Utc;
 use chrono_tz::Tz;
 use futures::stream::FuturesUnordered;
@@ -52,6 +52,7 @@ pub type DispatchMap = HashMap<DeviceId, DispatchCommand>;
 #[derive(Debug, Clone)]
 pub struct FlowRunEnvironment {
     pub flow_run_reporter: Arc<FlowRunReporter>,
+    pub claim_registry: Arc<ClaimRegistry>,
     pub event_log: EventLogSender,
     pub geo_location: GeoLocation,
     pub timezone: Tz,
@@ -80,7 +81,7 @@ pub async fn execute_flow(
     };
 
     let dispatch_map = merge_command_maps(vec![report]);
-    dispatch_commands(&snapshot, dispatch_map, &environment.event_log).await;
+    dispatch_commands(&snapshot, dispatch_map, &environment.claim_registry, &environment.event_log).await;
 }
 
 #[instrument(skip_all)]
@@ -106,7 +107,7 @@ pub async fn execute_flows(
     .await;
 
     let dispatch_map = merge_command_maps(results.into_iter().flatten().collect());
-    dispatch_commands(&snapshot, dispatch_map, &environment.event_log).await;
+    dispatch_commands(&snapshot, dispatch_map, &environment.claim_registry, &environment.event_log).await;
 }
 
 fn report_run(
@@ -249,8 +250,13 @@ struct DeviceDispatch {
     flow_ids: HashMap<PropertyId, Vec<FlowId>>,
 }
 
-async fn dispatch_commands(snapshot: &StoreSnapshot, dispatch_map: DispatchMap, event_log: &EventLogSender) {
-    let dispatches = authorize_dispatches(snapshot, dispatch_map);
+async fn dispatch_commands(
+    snapshot: &StoreSnapshot,
+    dispatch_map: DispatchMap,
+    claim_registry: &ClaimRegistry,
+    event_log: &EventLogSender,
+) {
+    let dispatches = authorize_dispatches(claim_registry, snapshot, dispatch_map);
     for (controller, command, origins) in controller_commands(snapshot, dispatches) {
         let dispatch_id = DispatchId::new();
         event_log::send(event_log, EventLogMessage::Dispatched { id: dispatch_id, at: Utc::now(), origins });
@@ -273,11 +279,15 @@ async fn dispatch_commands(snapshot: &StoreSnapshot, dispatch_map: DispatchMap, 
     }
 }
 
-fn authorize_dispatches(snapshot: &StoreSnapshot, dispatch_map: DispatchMap) -> HashMap<DeviceId, DeviceDispatch> {
+fn authorize_dispatches(
+    claim_registry: &ClaimRegistry,
+    snapshot: &StoreSnapshot,
+    dispatch_map: DispatchMap,
+) -> HashMap<DeviceId, DeviceDispatch> {
     let mut dispatches: HashMap<DeviceId, DeviceDispatch> = HashMap::new();
     for (device_id, device_command) in dispatch_map {
         let Some(device) = snapshot.devices.get(&device_id) else { continue };
-        match claim_registry::authorize(device, device_command.claim) {
+        match claim_registry.authorize(device, device_command.claim) {
             Ok(()) => {}
             Err(AuthorizeError::Claimed(origin)) => {
                 info!(device_id, claimed_by = %origin, "Device '{}' is claimed by {}, skipping writes without a claim", device.name, origin);
@@ -1167,7 +1177,7 @@ mod tests {
         assert_eq!(result, HashMap::from([("on".to_string(), resolved_property_command(Value::Boolean(true)))]));
     }
 
-    // The controller and claim registries are global, so these tests use ids that no other test uses
+    // The controller registry is global, so these tests use controller ids that no other test uses
     const STUB_CONTROLLER_ID: &str = "authorize_dispatches_stub";
 
     fn controlled_device(device_id: &str, controller_id: Option<&'static str>) -> Device {
@@ -1190,7 +1200,7 @@ mod tests {
         let snapshot = snapshot_with_device(controlled_device(device_id, Some(STUB_CONTROLLER_ID)));
         let dispatch_map = HashMap::from([(device_id.to_string(), group_command("room", on_command(), &["flow"]))]);
 
-        let dispatches = authorize_dispatches(&snapshot, dispatch_map);
+        let dispatches = authorize_dispatches(&ClaimRegistry::default(), &snapshot, dispatch_map);
 
         assert_eq!(dispatches.len(), 1);
         let dispatch = &dispatches[device_id];
@@ -1208,7 +1218,7 @@ mod tests {
         properties.insert("unknown".to_string(), resolved_property_command(Value::Boolean(true)));
         let dispatch_map = HashMap::from([(device.id.clone(), device_command(properties, &["flow"]))]);
 
-        let dispatches = authorize_dispatches(&snapshot_with_device(device), dispatch_map);
+        let dispatches = authorize_dispatches(&ClaimRegistry::default(), &snapshot_with_device(device), dispatch_map);
 
         let dispatch = &dispatches["authorize_partially_writable_device"];
         assert_eq!(dispatch.flow_ids, property_flow_ids(&on_command(), &["flow"]));
@@ -1219,7 +1229,7 @@ mod tests {
         let dispatch_map =
             HashMap::from([("authorize_unknown_device".to_string(), device_command(on_command(), &["flow"]))]);
 
-        let dispatches = authorize_dispatches(&StoreSnapshot::default(), dispatch_map);
+        let dispatches = authorize_dispatches(&ClaimRegistry::default(), &StoreSnapshot::default(), dispatch_map);
 
         assert!(dispatches.is_empty());
     }
@@ -1227,10 +1237,11 @@ mod tests {
     #[test]
     fn authorize_dispatches_skips_a_claimed_device_without_a_claim() {
         let device = controlled_device("authorize_claimed_device", Some(STUB_CONTROLLER_ID));
-        claim_registry::claim(&device, ClaimOrigin::External).unwrap();
+        let claim_registry = ClaimRegistry::default();
+        claim_registry.claim(&device, ClaimOrigin::External).unwrap();
         let dispatch_map = HashMap::from([(device.id.clone(), device_command(on_command(), &["flow"]))]);
 
-        let dispatches = authorize_dispatches(&snapshot_with_device(device), dispatch_map);
+        let dispatches = authorize_dispatches(&claim_registry, &snapshot_with_device(device), dispatch_map);
 
         assert!(dispatches.is_empty());
     }
@@ -1238,7 +1249,8 @@ mod tests {
     #[test]
     fn authorize_dispatches_dispatches_a_claimed_device_when_the_flow_claims_it() {
         let device = controlled_device("authorize_reclaimed_device", Some(STUB_CONTROLLER_ID));
-        claim_registry::claim(&device, ClaimOrigin::External).unwrap();
+        let claim_registry = ClaimRegistry::default();
+        claim_registry.claim(&device, ClaimOrigin::External).unwrap();
         let dispatch_command = DispatchCommand {
             group_id: None,
             claim: flow_claim(ClaimMode::Claim, &["flow"]),
@@ -1247,7 +1259,7 @@ mod tests {
         };
         let dispatch_map = HashMap::from([(device.id.clone(), dispatch_command)]);
 
-        let dispatches = authorize_dispatches(&snapshot_with_device(device), dispatch_map);
+        let dispatches = authorize_dispatches(&claim_registry, &snapshot_with_device(device), dispatch_map);
 
         assert!(dispatches.contains_key("authorize_reclaimed_device"));
     }
@@ -1264,7 +1276,7 @@ mod tests {
         };
         let dispatch_map = HashMap::from([(device.id.clone(), dispatch_command)]);
 
-        let dispatches = authorize_dispatches(&snapshot_with_device(device), dispatch_map);
+        let dispatches = authorize_dispatches(&ClaimRegistry::default(), &snapshot_with_device(device), dispatch_map);
 
         assert!(dispatches.is_empty());
     }
@@ -1275,7 +1287,7 @@ mod tests {
         let properties = HashMap::from([("unknown".to_string(), resolved_property_command(Value::Boolean(true)))]);
         let dispatch_map = HashMap::from([(device.id.clone(), device_command(properties, &["flow"]))]);
 
-        let dispatches = authorize_dispatches(&snapshot_with_device(device), dispatch_map);
+        let dispatches = authorize_dispatches(&ClaimRegistry::default(), &snapshot_with_device(device), dispatch_map);
 
         assert!(dispatches.is_empty());
     }
@@ -1289,7 +1301,7 @@ mod tests {
         let device = controlled_device("authorize_uncontrolled_device", controller_id);
         let dispatch_map = HashMap::from([(device.id.clone(), device_command(on_command(), &["flow"]))]);
 
-        let dispatches = authorize_dispatches(&snapshot_with_device(device), dispatch_map);
+        let dispatches = authorize_dispatches(&ClaimRegistry::default(), &snapshot_with_device(device), dispatch_map);
 
         assert!(dispatches.is_empty());
     }
@@ -1318,7 +1330,7 @@ mod tests {
         let dispatch_map = HashMap::from([(device.id.clone(), device_command(on_command(), &["flow"]))]);
         let (event_log, mut rx) = mpsc::channel(8);
 
-        dispatch_commands(&snapshot_with_device(device), dispatch_map, &event_log).await;
+        dispatch_commands(&snapshot_with_device(device), dispatch_map, &ClaimRegistry::default(), &event_log).await;
 
         let Ok(EventLogMessage::Dispatched { id, .. }) = rx.try_recv() else { panic!("expected a dispatch") };
         let Ok(EventLogMessage::CommandFailed { dispatch_id, integration, device_id, reason, detail, .. }) =

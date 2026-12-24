@@ -1,5 +1,4 @@
-use crate::claim_registry;
-use crate::claim_registry::ClaimOrigin;
+use crate::claim_registry::{ClaimOrigin, ClaimRegistry};
 use crate::domain::InitiatedBy;
 use crate::domain::property::{BooleanProperty, PropertyType};
 use crate::execute_flows::{FlowRunEnvironment, execute_flows};
@@ -22,7 +21,7 @@ pub async fn store_listener(
 ) {
     while let Some(update) = rx.recv().await {
         if let Some(change) = &update.changed {
-            update_claim(&update.snapshot, change);
+            update_claim(&environment.claim_registry, &update.snapshot, change);
         }
 
         let flows = flow_registry.reactive_flows().into_iter().map(VersionedFlow::into_flow).collect::<Vec<_>>();
@@ -38,7 +37,7 @@ pub async fn store_listener(
     }
 }
 
-fn update_claim(snapshot: &StoreSnapshot, change: &PropertyChange) {
+fn update_claim(claim_registry: &ClaimRegistry, snapshot: &StoreSnapshot, change: &PropertyChange) {
     let Some(device) = snapshot.devices.get(&change.device_id) else {
         return;
     };
@@ -57,9 +56,9 @@ fn update_claim(snapshot: &StoreSnapshot, change: &PropertyChange) {
     // The claim and release can't fail, claimability is checked above
     let on_value = device.get_property_of_type::<BooleanProperty>(PropertyType::On).map(|on| on.value());
     if on_value == Some(false) {
-        let _ = claim_registry::release(device);
+        let _ = claim_registry.release(device);
     } else {
-        let _ = claim_registry::claim(device, ClaimOrigin::External);
+        let _ = claim_registry.claim(device, ClaimOrigin::External);
     }
 }
 
@@ -72,7 +71,6 @@ mod tests {
     use crate::test_support::DeviceBuilder;
     use std::collections::HashMap;
 
-    // The claim registry is global, so every test uses its own device id
     fn snapshot(device: Device) -> StoreSnapshot {
         StoreSnapshot {
             devices: Arc::new(HashMap::from([(device.id.clone(), Arc::new(device))])),
@@ -84,8 +82,8 @@ mod tests {
         PropertyChange { device_id: device_id.to_string(), property_id: "on".to_string(), initiated_by }
     }
 
-    fn claimed_by(device: &Device) -> Option<ClaimOrigin> {
-        match claim_registry::authorize(device, None) {
+    fn claimed_by(claim_registry: &ClaimRegistry, device: &Device) -> Option<ClaimOrigin> {
+        match claim_registry.authorize(device, None) {
             Err(AuthorizeError::Claimed(origin)) => Some(origin),
             _ => None,
         }
@@ -93,59 +91,73 @@ mod tests {
 
     #[test]
     fn update_claim_claims_a_light_that_is_changed_externally() {
+        let claim_registry = ClaimRegistry::default();
         let device = DeviceBuilder::new("claims_external").with_boolean_property("on", true).build();
-        update_claim(&snapshot(device.clone()), &change(&device.id, InitiatedBy::External));
+        update_claim(&claim_registry, &snapshot(device.clone()), &change(&device.id, InitiatedBy::External));
 
-        assert_eq!(claimed_by(&device), Some(ClaimOrigin::External));
+        assert_eq!(claimed_by(&claim_registry, &device), Some(ClaimOrigin::External));
     }
 
     #[test]
     fn update_claim_ignores_a_change_made_by_hearth() {
+        let claim_registry = ClaimRegistry::default();
         let device = DeviceBuilder::new("ignores_hearth").with_boolean_property("on", true).build();
-        update_claim(&snapshot(device.clone()), &change(&device.id, InitiatedBy::Hearth(DispatchId::new())));
+        update_claim(
+            &claim_registry,
+            &snapshot(device.clone()),
+            &change(&device.id, InitiatedBy::Hearth(DispatchId::new())),
+        );
 
-        assert_eq!(claimed_by(&device), None);
+        assert_eq!(claimed_by(&claim_registry, &device), None);
     }
 
     #[test]
     fn update_claim_ignores_a_correction_by_the_device() {
+        let claim_registry = ClaimRegistry::default();
         let device = DeviceBuilder::new("ignores_device").with_boolean_property("on", true).build();
-        update_claim(&snapshot(device.clone()), &change(&device.id, InitiatedBy::Device));
+        update_claim(&claim_registry, &snapshot(device.clone()), &change(&device.id, InitiatedBy::Device));
 
-        assert_eq!(claimed_by(&device), None);
+        assert_eq!(claimed_by(&claim_registry, &device), None);
     }
 
     #[test]
     fn update_claim_keeps_the_claim_when_hearth_turns_a_light_off() {
+        let claim_registry = ClaimRegistry::default();
         let device = DeviceBuilder::new("keeps_hearth_off").with_boolean_property("on", true).build();
-        claim_registry::claim(&device, ClaimOrigin::Flows(vec!["flow".to_string()])).unwrap();
+        claim_registry.claim(&device, ClaimOrigin::Flows(vec!["flow".to_string()])).unwrap();
 
         let off = DeviceBuilder::new("keeps_hearth_off").with_boolean_property("on", false).build();
-        update_claim(&snapshot(off), &change("keeps_hearth_off", InitiatedBy::Hearth(DispatchId::new())));
+        update_claim(
+            &claim_registry,
+            &snapshot(off),
+            &change("keeps_hearth_off", InitiatedBy::Hearth(DispatchId::new())),
+        );
 
-        assert_eq!(claimed_by(&device), Some(ClaimOrigin::Flows(vec!["flow".to_string()])));
+        assert_eq!(claimed_by(&claim_registry, &device), Some(ClaimOrigin::Flows(vec!["flow".to_string()])));
     }
 
     #[test]
     fn update_claim_releases_a_light_that_is_turned_off_externally() {
+        let claim_registry = ClaimRegistry::default();
         let device = DeviceBuilder::new("releases_off").with_boolean_property("on", true).build();
-        update_claim(&snapshot(device.clone()), &change(&device.id, InitiatedBy::External));
+        update_claim(&claim_registry, &snapshot(device.clone()), &change(&device.id, InitiatedBy::External));
 
         let off = DeviceBuilder::new("releases_off").with_boolean_property("on", false).build();
-        update_claim(&snapshot(off), &change("releases_off", InitiatedBy::External));
+        update_claim(&claim_registry, &snapshot(off), &change("releases_off", InitiatedBy::External));
 
-        assert_eq!(claimed_by(&device), None);
+        assert_eq!(claimed_by(&claim_registry, &device), None);
     }
 
     #[test]
     fn update_claim_ignores_a_device_that_is_not_claimable() {
+        let claim_registry = ClaimRegistry::default();
         let device = Device {
             claimable: false,
             ..DeviceBuilder::new("ignores_unclaimable").with_boolean_property("on", true).build()
         };
-        update_claim(&snapshot(device.clone()), &change(&device.id, InitiatedBy::External));
+        update_claim(&claim_registry, &snapshot(device.clone()), &change(&device.id, InitiatedBy::External));
 
         let claimable = Device { claimable: true, ..device };
-        assert_eq!(claimed_by(&claimable), None);
+        assert_eq!(claimed_by(&claim_registry, &claimable), None);
     }
 }
