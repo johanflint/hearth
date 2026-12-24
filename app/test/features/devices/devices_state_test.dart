@@ -5,6 +5,7 @@ import 'package:hearth_app/features/devices/devices_bloc.dart';
 
 Device deviceWith(String id, {String? connectivity}) => Device(
   id: id,
+  integrationId: 'hue',
   type: .light,
   manufacturer: 'Signify',
   modelId: 'LCA001',

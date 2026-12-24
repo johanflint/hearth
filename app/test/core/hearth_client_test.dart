@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hearth_app/core/hearth_client.dart';
+import 'package:hearth_app/domain/claim.dart';
 import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/log_event.dart';
 import 'package:hearth_app/domain/property.dart';
@@ -14,6 +15,7 @@ final baseUrl = Uri.parse('http://hearth.local:8080');
 
 const lightJson = {
   'id': 'light-1',
+  'integrationId': 'hue',
   'type': 'light',
   'manufacturer': 'Signify',
   'modelId': 'LCA001',
@@ -162,6 +164,40 @@ void main() {
       final change = events.single as DevicePropertyChanged;
       expect(change.deviceId, 'light-1');
       expect(change.property, isA<BooleanProperty>().having((p) => p.value, 'value', isFalse));
+    });
+
+    test('parses a claim change', () async {
+      final client = clientStreaming(
+        bytes([
+          sse('claimChanged', {
+            'deviceId': 'light-1',
+            'claim': {
+              'origin': {'type': 'external'},
+              'claimedAt': '2026-12-07T21:00:00Z',
+            },
+          }),
+        ]),
+      );
+
+      final events = await client.deviceEvents().toList();
+
+      final change = events.single as DeviceClaimChanged;
+      expect(change.deviceId, 'light-1');
+      expect(change.claim?.origin, isA<ExternalClaimOrigin>());
+    });
+
+    test('parses a released claim', () async {
+      final client = clientStreaming(
+        bytes([
+          sse('claimChanged', {'deviceId': 'light-1', 'claim': null}),
+        ]),
+      );
+
+      final events = await client.deviceEvents().toList();
+
+      final change = events.single as DeviceClaimChanged;
+      expect(change.deviceId, 'light-1');
+      expect(change.claim, isNull);
     });
 
     test('emits events in the order they arrive', () async {

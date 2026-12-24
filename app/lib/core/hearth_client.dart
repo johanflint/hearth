@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:hearth_app/core/claim_json.dart';
 import 'package:hearth_app/core/device_json.dart';
 import 'package:hearth_app/core/group_json.dart';
 import 'package:hearth_app/core/log_event_json.dart';
 import 'package:hearth_app/core/property_json.dart';
 import 'package:hearth_app/core/server_sent_events.dart';
+import 'package:hearth_app/domain/claim.dart';
 import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/group.dart';
 import 'package:hearth_app/domain/log_event.dart';
@@ -69,6 +71,8 @@ final class HearthClient {
           return _parseSnapshot(_decode(data));
         case 'propertyChanged':
           return _parsePropertyChanged(_decode(data));
+        case 'claimChanged':
+          return _parseClaimChanged(_decode(data));
         default:
           // Ignore events a newer server may send
           _log.fine('Ignoring unknown "$name" event');
@@ -99,6 +103,15 @@ final class HearthClient {
       property: propertyFromJson(json['property']! as Map<String, Object?>),
     );
     _log.fine('${event.deviceId} changed ${event.property.name}');
+    return event;
+  }
+
+  DeviceClaimChanged _parseClaimChanged(Map<String, Object?> json) {
+    final event = DeviceClaimChanged(
+      deviceId: json['deviceId']! as String,
+      claim: claimFromJson(json['claim']),
+    );
+    _log.fine('${event.deviceId} ${event.claim == null ? 'was released' : 'was claimed'}');
     return event;
   }
 
@@ -213,6 +226,15 @@ final class DevicePropertyChanged extends DeviceEvent {
 
   final String deviceId;
   final Property property;
+}
+
+final class DeviceClaimChanged extends DeviceEvent {
+  const DeviceClaimChanged({required this.deviceId, this.claim});
+
+  final String deviceId;
+
+  /// Null when the claim is released.
+  final Claim? claim;
 }
 
 class HearthClientException implements Exception {

@@ -19,6 +19,7 @@ Device motionSensorWith({
   double? batteryLevel,
 }) => Device(
   id: 'sensor-1',
+  integrationId: 'hue',
   type: .motionSensor,
   manufacturer: 'Signify',
   modelId: 'SML001',

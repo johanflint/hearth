@@ -21,6 +21,7 @@ Device lightWith({
   ({double x, double y})? xy,
 }) => Device(
   id: 'light-1',
+  integrationId: 'hue',
   type: .light,
   manufacturer: 'Signify',
   modelId: 'LCA001',

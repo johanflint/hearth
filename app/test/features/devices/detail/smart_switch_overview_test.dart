@@ -17,6 +17,7 @@ Device smartSwitchWith({
   bool disconnected = false,
 }) => Device(
   id: 'switch-1',
+  integrationId: 'hue',
   type: .smartSwitch,
   manufacturer: 'Shelly Europe Ltd.',
   modelId: 'S3SW-002P16EU',

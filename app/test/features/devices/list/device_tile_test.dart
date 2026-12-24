@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart' hide ColorProperty;
 
 Device lightWith({String? connectivity, bool? on, ({double x, double y})? xy}) => Device(
   id: 'light-1',
+  integrationId: 'hue',
   type: .light,
   manufacturer: 'Signify',
   modelId: 'LCA001',
@@ -36,6 +37,7 @@ final now = DateTime.utc(2026, 12, 2, 20);
 
 Device motionSensorWith({required DateTime lastChanged}) => Device(
   id: 'sensor-1',
+  integrationId: 'hue',
   type: .motionSensor,
   manufacturer: 'Signify',
   modelId: 'SML001',

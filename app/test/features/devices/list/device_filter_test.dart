@@ -6,6 +6,7 @@ import 'package:hearth_app/features/devices/list/device_filter_cubit.dart';
 
 Device deviceOf(String id, DeviceType type, {String? name, String? connectivity}) => Device(
   id: id,
+  integrationId: 'hue',
   type: type,
   manufacturer: 'Signify',
   modelId: 'LCA001',

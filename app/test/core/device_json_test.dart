@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hearth_app/core/device_json.dart';
+import 'package:hearth_app/domain/claim.dart';
 import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/property.dart';
 import 'package:logging/logging.dart';
@@ -14,8 +15,10 @@ Map<String, Object?> device({
   String type = 'light',
   bool claimable = false,
   List<Object?> properties = const [],
+  Map<String, Object?>? claim,
 }) => {
   'id': 'device-1',
+  'integrationId': 'hue',
   'type': type,
   'manufacturer': 'Signify',
   'modelId': 'LCA001',
@@ -23,6 +26,7 @@ Map<String, Object?> device({
   'name': 'OmniGlow',
   'claimable': claimable,
   'properties': properties,
+  'claim': claim,
 };
 
 Map<String, Object?> booleanProperty(String name, {required bool value}) => {
@@ -46,6 +50,30 @@ void main() {
       expect(result.name, 'OmniGlow');
       expect(result.claimable, isTrue);
       expect(result.properties, isEmpty);
+      expect(result.claim, isNull);
+    });
+
+    test('parses the claim', () {
+      final result = parse(
+        device(
+          claim: {
+            'origin': {'type': 'external'},
+            'claimedAt': '2026-12-07T21:00:00Z',
+          },
+        ),
+      );
+
+      expect(result.claim?.origin, isA<ExternalClaimOrigin>());
+    });
+
+    test('parses a device without an integration', () {
+      final json = device()..['integrationId'] = null;
+
+      expect(parse(json).integrationId, isNull);
+    });
+
+    test('has no claim when the field is absent', () {
+      expect(parse(device()..remove('claim')).claim, isNull);
     });
 
     test('indexes the properties by name', () {

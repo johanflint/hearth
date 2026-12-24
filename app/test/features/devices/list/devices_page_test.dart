@@ -29,6 +29,7 @@ String snapshotOf(List<Entry> entries) {
     for (final (index, entry) in entries.indexed)
       {
         'id': 'device-$index',
+        'integrationId': 'hue',
         'type': entry.type,
         'manufacturer': 'Signify',
         'modelId': 'LCA001',

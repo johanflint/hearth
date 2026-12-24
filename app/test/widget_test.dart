@@ -26,6 +26,7 @@ HearthClient clientWith(
     for (final (index, connectivity) in connectivities.indexed)
       {
         'id': 'device-$index',
+        'integrationId': 'hue',
         'type': type,
         'manufacturer': 'Signify',
         'modelId': 'LCA001',

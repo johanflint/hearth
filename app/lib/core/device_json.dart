@@ -1,3 +1,4 @@
+import 'package:hearth_app/core/claim_json.dart';
 import 'package:hearth_app/core/property_json.dart';
 import 'package:hearth_app/domain/device.dart';
 import 'package:logging/logging.dart';
@@ -11,6 +12,7 @@ Device deviceFromJson(Map<String, Object?> json) {
   ];
   return Device(
     id: json['id']! as String,
+    integrationId: json['integrationId'] as String?,
     type: _deviceType(json['type']),
     manufacturer: json['manufacturer']! as String,
     modelId: json['modelId']! as String,
@@ -18,6 +20,7 @@ Device deviceFromJson(Map<String, Object?> json) {
     name: json['name']! as String,
     claimable: json['claimable']! as bool,
     properties: {for (final property in properties) property.name: property},
+    claim: claimFromJson(json['claim']),
   );
 }
 

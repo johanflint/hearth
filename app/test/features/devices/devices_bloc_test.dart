@@ -15,6 +15,7 @@ String snapshotOf(Iterable<String> ids) {
     for (final id in ids)
       {
         'id': id,
+        'integrationId': 'hue',
         'type': 'light',
         'manufacturer': 'Signify',
         'modelId': 'LCA001',

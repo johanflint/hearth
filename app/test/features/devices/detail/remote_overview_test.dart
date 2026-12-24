@@ -17,6 +17,7 @@ Device remoteWith({
   double? batteryLevel,
 }) => Device(
   id: 'remote-1',
+  integrationId: 'hue',
   type: .remote,
   manufacturer: 'Signify',
   modelId: 'RWL022',

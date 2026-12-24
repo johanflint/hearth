@@ -34,5 +34,9 @@ class DeviceRepository {
       final device? => {...devices, deviceId: device.withProperty(property)},
       null => devices,
     },
+    DeviceClaimChanged(:final deviceId, :final claim) => switch (devices[deviceId]) {
+      final device? => {...devices, deviceId: device.withClaim(claim)},
+      null => devices,
+    },
   };
 }

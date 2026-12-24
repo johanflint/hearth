@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hearth_app/core/device_repository.dart';
 import 'package:hearth_app/core/hearth_client.dart';
+import 'package:hearth_app/domain/claim.dart';
 import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/property.dart';
 import 'package:http/http.dart' as http;
@@ -11,6 +12,7 @@ import 'package:http/testing.dart';
 
 Map<String, Object?> deviceJson(String id) => {
   'id': id,
+  'integrationId': 'hue',
   'type': 'light',
   'manufacturer': 'Signify',
   'modelId': 'LCA001',
@@ -30,6 +32,14 @@ Map<String, Object?> booleanJson(bool value) => {
 
 String propertyChanged(String deviceId, {required bool value}) =>
     'event: propertyChanged\ndata: ${jsonEncode({'deviceId': deviceId, 'propertyId': 'on', 'property': booleanJson(value)})}\n\n';
+
+String claimChanged(String deviceId, {required bool claimed}) =>
+    'event: claimChanged\ndata: ${jsonEncode({'deviceId': deviceId, 'claim': claimed ? externalClaimJson : null})}\n\n';
+
+const externalClaimJson = {
+  'origin': {'type': 'external'},
+  'claimedAt': '2026-12-07T21:00:00Z',
+};
 
 bool isOn(Device device) => (device.properties['on']! as BooleanProperty).value;
 
@@ -112,6 +122,65 @@ void main() {
       final repository = repositoryFor(Stream.value(propertyChanged('a', value: true)));
 
       expect(await repository.watch().toList(), isEmpty);
+    });
+
+    test('applies a claim to its device only', () async {
+      final repository = repositoryFor(
+        Stream.fromIterable([
+          snapshotOf(['a', 'b']),
+          claimChanged('a', claimed: true),
+        ]),
+      );
+
+      final emitted = await repository.watch().toList();
+
+      expect(emitted, hasLength(2));
+      final [before, after] = emitted;
+      expect(before['a']!.claim, isNull);
+      expect(after['a']!.claim?.origin, isA<ExternalClaimOrigin>());
+      expect(after['a']!.properties, before['a']!.properties);
+      expect(after['b'], same(before['b']));
+    });
+
+    test('releases a claim', () async {
+      final repository = repositoryFor(
+        Stream.fromIterable([
+          snapshotOf(['a']),
+          claimChanged('a', claimed: true),
+          claimChanged('a', claimed: false),
+        ]),
+      );
+
+      final emitted = await repository.watch().toList();
+
+      expect(emitted.last['a']!.claim, isNull);
+    });
+
+    test('keeps the claim when a property changes', () async {
+      final repository = repositoryFor(
+        Stream.fromIterable([
+          snapshotOf(['a']),
+          claimChanged('a', claimed: true),
+          propertyChanged('a', value: true),
+        ]),
+      );
+
+      final emitted = await repository.watch().toList();
+
+      expect(emitted.last['a']!.claim, isNotNull);
+    });
+
+    test('ignores a claim change for an unknown device', () async {
+      final repository = repositoryFor(
+        Stream.fromIterable([
+          snapshotOf(['a']),
+          claimChanged('x', claimed: true),
+        ]),
+      );
+
+      final emitted = await repository.watch().toList();
+
+      expect(emitted, hasLength(1));
     });
 
     test('emits nothing for an empty stream', () async {
