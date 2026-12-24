@@ -1,5 +1,5 @@
 use crate::api::ApiState;
-use crate::api::devices::claim_view::ClaimView;
+use crate::api::claim_view::ClaimView;
 use crate::api::devices::device_view::DeviceView;
 use crate::api::devices::property_view::PropertyView;
 use crate::api::gateway_view::GatewayView;
@@ -48,11 +48,12 @@ pub(super) async fn device_events(
 }
 
 fn snapshot_event(device_service: &DeviceService, claim_registry: &ClaimRegistry) -> Result<Event, axum::Error> {
+    let mut claims = claim_registry.claims();
     let devices = device_service
         .list()
         .into_iter()
         .map(|device| {
-            let claim = claim_registry.claimed_by(&device.id);
+            let claim = claims.remove(&device.id);
             DeviceView::new(device, claim)
         })
         .collect();

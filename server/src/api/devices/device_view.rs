@@ -1,4 +1,4 @@
-use crate::api::devices::claim_view::ClaimView;
+use crate::api::claim_view::ClaimView;
 use crate::api::devices::device_type_view::DeviceTypeView;
 use crate::api::devices::property_view::PropertyView;
 use crate::claim_registry::HeldClaim;

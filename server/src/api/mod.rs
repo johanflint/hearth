@@ -1,5 +1,7 @@
 mod attention;
 mod auth;
+mod claim_view;
+mod claims;
 mod color_view;
 mod devices;
 mod error;
@@ -30,6 +32,7 @@ pub fn router(state: ApiState) -> Router {
 
     let protected = Router::new()
         .merge(with_permission(devices::router(), Permission::ReadDevices))
+        .merge(with_permission(claims::router(), Permission::ReadDevices))
         .merge(with_access(flows::router(), Permission::ReadFlows, Permission::WriteFlows))
         .merge(with_access(groups::router(), Permission::ReadLayout, Permission::WriteLayout))
         .merge(with_access(zones::router(), Permission::ReadLayout, Permission::WriteLayout))
@@ -79,6 +82,7 @@ mod tests {
 
     #[rstest]
     #[case::devices("/api/devices")]
+    #[case::claims("/api/claims")]
     #[case::flows("/api/flows")]
     #[case::groups("/api/groups")]
     #[case::zones("/api/zones")]
@@ -91,6 +95,7 @@ mod tests {
 
     #[rstest]
     #[case::devices("/api/devices", Permission::ReadDevices)]
+    #[case::claims("/api/claims", Permission::ReadDevices)]
     #[case::flows("/api/flows", Permission::ReadFlows)]
     #[case::groups("/api/groups", Permission::ReadLayout)]
     #[case::zones("/api/zones", Permission::ReadLayout)]

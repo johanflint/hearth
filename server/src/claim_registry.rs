@@ -87,6 +87,11 @@ impl ClaimRegistry {
         self.claims.read().unwrap().get(device_id).cloned()
     }
 
+    /// The claims of all devices, read at once so they are consistent with each other
+    pub fn claims(&self) -> HashMap<String, HeldClaim> {
+        self.claims.read().unwrap().clone()
+    }
+
     /// Applies the claim intent. Ok means writes may be sent, Err means they may not.
     pub fn authorize(&self, device: &Device, claim: Option<Claim>) -> Result<(), AuthorizeError> {
         match claim {
@@ -177,6 +182,21 @@ mod tests {
             expected_authorized
         );
         assert_eq!(registry.claimed_by(DEVICE_ID).is_some(), expected_claimed);
+    }
+
+    #[test]
+    fn claims_returns_the_claims_of_all_devices() {
+        let registry = ClaimRegistry::default();
+        registry.claim(&device(DEVICE_ID), flows(&["flow"])).unwrap();
+        registry.claim(&device(DEVICE2_ID), ClaimOrigin::External).unwrap();
+
+        let origins: HashMap<_, _> =
+            registry.claims().into_iter().map(|(device_id, held_claim)| (device_id, held_claim.origin)).collect();
+
+        assert_eq!(
+            origins,
+            HashMap::from([(DEVICE_ID.to_string(), flows(&["flow"])), (DEVICE2_ID.to_string(), ClaimOrigin::External)])
+        );
     }
 
     #[test]

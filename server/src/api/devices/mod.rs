@@ -5,7 +5,6 @@ use crate::api::devices::retrieve_device::retrieve_device;
 use axum::Router;
 use axum::routing::get;
 
-mod claim_view;
 mod device_events;
 mod device_type_view;
 mod device_view;

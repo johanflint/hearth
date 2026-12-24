@@ -7,12 +7,13 @@ use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 
 pub(super) async fn list_devices(State(state): State<ApiState>) -> Result<Response, Response> {
+    let mut claims = state.claim_registry.claims();
     let devices: Vec<_> = state
         .device_service
         .list()
         .into_iter()
         .map(|device| {
-            let claim = state.claim_registry.claimed_by(&device.id);
+            let claim = claims.remove(&device.id);
             DeviceView::new(device, claim)
         })
         .collect();
