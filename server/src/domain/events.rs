@@ -85,6 +85,33 @@ pub enum Event {
     },
 }
 
+impl Event {
+    /// The device that this event proves was reached, if any
+    pub fn reached_device_id(&self) -> Option<&str> {
+        match self {
+            Event::BooleanPropertyChanged { device_id, device_reached, .. }
+            | Event::ColorPropertyChanged { device_id, device_reached, .. }
+            | Event::DateTimePropertyChanged { device_id, device_reached, .. }
+            | Event::NumberPropertyChanged { device_id, device_reached, .. }
+            | Event::EnumPropertyChanged { device_id, device_reached, .. } => {
+                device_reached.then_some(device_id.as_str())
+            }
+            Event::DiscoveredDevices(_)
+            | Event::IntegrationReconciled { .. }
+            | Event::SoftwareVersionChanged { .. }
+            | Event::DiscoveredGroups(_)
+            | Event::GroupCreated(_)
+            | Event::GroupChanged(_)
+            | Event::GroupRemoved { .. }
+            | Event::DiscoveredZones(_)
+            | Event::ZoneCreated(_)
+            | Event::ZoneChanged(_)
+            | Event::ZoneRemoved { .. }
+            | Event::DiscoveredGateways { .. } => None,
+        }
+    }
+}
+
 #[derive(Copy, Clone, PartialEq, Debug)]
 pub enum InitiatedBy {
     /// Hearth initiated, as part of the dispatch

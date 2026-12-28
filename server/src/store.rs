@@ -7,7 +7,7 @@ use crate::event_log::{EventLogMessage, EventLogSender};
 use crate::metrics::{Metric, ResultOutcomeLabel};
 use crate::property_changed_reducer::reduce_property_changed_event;
 use crate::reconciliation::{reconcile_devices, reconcile_owned};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use metrics::{counter, gauge};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -40,10 +40,18 @@ pub struct ReactiveUpdate {
     pub changed: Option<PropertyChange>,
 }
 
-// Delivered to API clients, only when a device actually changed.
+// Delivered to API clients, only when a device actually changed or was seen.
 #[derive(Clone, Debug)]
 pub enum DeviceUpdate {
-    PropertyChanged { device: Arc<Device>, changed: PropertyChange },
+    PropertyChanged {
+        device: Arc<Device>,
+        changed: PropertyChange,
+    },
+    /// The device was reached without changing any of its properties
+    DeviceSeen {
+        device_id: String,
+        last_seen: DateTime<Utc>,
+    },
     SnapshotChanged,
 }
 
@@ -138,6 +146,7 @@ impl Store {
                     | Event::IntegrationReconciled { .. }
                     | Event::SoftwareVersionChanged { .. }
             );
+            let reached_device_id = event.reached_device_id().map(str::to_owned);
             // The previous snapshot still holds the devices as they were before this event
             let previous_devices = Arc::clone(&self.notifier_rx.borrow().devices);
             let changed = self.apply_event(event);
@@ -160,8 +169,8 @@ impl Store {
                     changed: change.clone(),
                 }),
                 None if snapshot_changed => Some(DeviceUpdate::SnapshotChanged),
-                // A group or zone changed, or a property kept its value
-                None => None,
+                // A property kept its value, but its device may have been reached
+                None => reached_device_id.and_then(|device_id| self.device_seen(&previous_devices, device_id)),
             };
             if let Some(device_update) = device_update {
                 let _ = self.updates_tx.send(device_update);
@@ -482,6 +491,12 @@ impl Store {
             initiated_by: change.initiated_by,
         };
         event_log::send(&self.event_log, message);
+    }
+
+    fn device_seen(&self, previous_devices: &DeviceMap, device_id: String) -> Option<DeviceUpdate> {
+        let last_seen = self.devices.get(&device_id)?.last_seen?;
+        let previous_last_seen = previous_devices.get(&device_id).and_then(|device| device.last_seen);
+        (previous_last_seen != Some(last_seen)).then_some(DeviceUpdate::DeviceSeen { device_id, last_seen })
     }
 }
 
@@ -1849,6 +1864,17 @@ mod tests {
         }
     }
 
+    fn report_reached_on(value: bool) -> Event {
+        Event::BooleanPropertyChanged {
+            device_id: "device".to_string(),
+            property_id: PropertyLocator::Name("on".to_string()),
+            value,
+            initiated_by: InitiatedBy::Device,
+            at: at(),
+            device_reached: true,
+        }
+    }
+
     #[tokio::test]
     async fn discovered_devices_are_sent_to_clients() {
         let (tx, mut reactive_rx, mut updates_rx) = start_store_with_client();
@@ -2006,7 +2032,46 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn property_change_to_the_same_value_is_not_sent_to_clients() {
+    async fn property_change_of_a_reached_device_is_only_sent_as_a_property_change() {
+        let (tx, mut reactive_rx, mut updates_rx) = start_store_with_client();
+        process(&tx, &mut reactive_rx, discovered_device(false)).await;
+        updates_rx.try_recv().unwrap();
+
+        process(&tx, &mut reactive_rx, report_reached_on(true)).await;
+
+        assert!(matches!(updates_rx.try_recv(), Ok(DeviceUpdate::PropertyChanged { .. })));
+        assert!(matches!(updates_rx.try_recv(), Err(broadcast::error::TryRecvError::Empty)));
+    }
+
+    #[tokio::test]
+    async fn same_value_of_a_reached_device_is_sent_to_clients_as_seen() {
+        let (tx, mut reactive_rx, mut updates_rx) = start_store_with_client();
+        process(&tx, &mut reactive_rx, discovered_device(false)).await;
+        updates_rx.try_recv().unwrap();
+
+        process(&tx, &mut reactive_rx, report_reached_on(false)).await;
+
+        assert!(matches!(
+            updates_rx.try_recv(),
+            Ok(DeviceUpdate::DeviceSeen { device_id, last_seen }) if device_id == "device" && last_seen == at()
+        ));
+    }
+
+    #[tokio::test]
+    async fn device_seen_again_at_the_same_time_is_not_sent_to_clients() {
+        let (tx, mut reactive_rx, mut updates_rx) = start_store_with_client();
+        process(&tx, &mut reactive_rx, discovered_device(false)).await;
+        process(&tx, &mut reactive_rx, report_reached_on(false)).await;
+        updates_rx.try_recv().unwrap();
+        updates_rx.try_recv().unwrap();
+
+        process(&tx, &mut reactive_rx, report_reached_on(false)).await;
+
+        assert!(matches!(updates_rx.try_recv(), Err(broadcast::error::TryRecvError::Empty)));
+    }
+
+    #[tokio::test]
+    async fn same_value_of_an_unreached_device_is_not_sent_to_clients() {
         let (tx, mut reactive_rx, mut updates_rx) = start_store_with_client();
         process(&tx, &mut reactive_rx, discovered_device(false)).await;
         updates_rx.try_recv().unwrap();
