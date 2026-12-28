@@ -4,7 +4,7 @@ use crate::api::devices::device_view::DeviceView;
 use crate::api::devices::property_view::PropertyView;
 use crate::api::gateway_view::GatewayView;
 use crate::claim_registry::{ClaimChange, ClaimRegistry};
-use crate::domain::Device;
+use crate::domain::{Device, Integration};
 use crate::services::DeviceService;
 use crate::store::{DeviceUpdate, PropertyChange};
 use axum::extract::State;
@@ -13,6 +13,7 @@ use axum::response::sse::{Event, KeepAlive};
 use chrono::{DateTime, Utc};
 use futures::{Stream, StreamExt, future, stream};
 use serde::Serialize;
+use std::sync::Arc;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 
@@ -25,29 +26,34 @@ pub(super) async fn device_events(
 ) -> Sse<impl Stream<Item = Result<Event, axum::Error>>> {
     let device_service = state.device_service;
     let claim_registry = state.claim_registry;
+    let integrations = state.integrations;
     // Subscribe before reading the devices and claims, so a change in between is sent twice instead of never
     let device_updates = BroadcastStream::new(device_service.subscribe())
         .map(|update| Some(Update::Device(update)))
         .chain(stream::once(future::ready(None)));
     let claim_changes = BroadcastStream::new(claim_registry.subscribe()).map(|change| Some(Update::Claim(change)));
-    let snapshot = snapshot_event(&device_service, &claim_registry);
+    let snapshot = snapshot_event(&device_service, &claim_registry, &integrations);
 
     let updates = stream::select(device_updates, claim_changes)
         // The claim registry outlives the store, so end at the None after the last device update
         .scan((), |_, update| future::ready(update))
         .map(move |update| match update {
-            Update::Device(Ok(update)) => update_event(&device_service, &claim_registry, update),
+            Update::Device(Ok(update)) => update_event(&device_service, &claim_registry, &integrations, update),
             Update::Claim(Ok(change)) => claim_changed_event(change),
             Update::Device(Err(BroadcastStreamRecvError::Lagged(_)))
             | Update::Claim(Err(BroadcastStreamRecvError::Lagged(_))) => {
-                snapshot_event(&device_service, &claim_registry)
+                snapshot_event(&device_service, &claim_registry, &integrations)
             }
         });
 
     Sse::new(stream::once(async move { snapshot }).chain(updates)).keep_alive(KeepAlive::default())
 }
 
-fn snapshot_event(device_service: &DeviceService, claim_registry: &ClaimRegistry) -> Result<Event, axum::Error> {
+fn snapshot_event(
+    device_service: &DeviceService,
+    claim_registry: &ClaimRegistry,
+    integrations: &[Arc<dyn Integration>],
+) -> Result<Event, axum::Error> {
     let mut claims = claim_registry.claims();
     let devices = device_service
         .list()
@@ -57,47 +63,55 @@ fn snapshot_event(device_service: &DeviceService, claim_registry: &ClaimRegistry
             DeviceView::new(device, claim)
         })
         .collect();
-    let gateways = snapshot_gateways(device_service);
-    Event::default().event(SNAPSHOT_EVENT_NAME).json_data(SnapshotView { devices, gateways })
+    let integrations = snapshot_integrations(device_service, integrations);
+    Event::default().event(SNAPSHOT_EVENT_NAME).json_data(SnapshotView { devices, integrations })
 }
 
-fn snapshot_gateways(device_service: &DeviceService) -> Vec<SnapshotGatewayView> {
+fn snapshot_integrations(
+    device_service: &DeviceService,
+    integrations: &[Arc<dyn Integration>],
+) -> Vec<SnapshotIntegrationView> {
     let gateways = device_service.gateways();
-    let mut gateways: Vec<_> = gateways
+    integrations
         .iter()
-        .flat_map(|(integration_id, gateways)| gateways.iter().map(move |gateway| (*integration_id, gateway)))
-        .collect();
-    // The map has no order, and the snapshot must not change without a change in the store
-    gateways.sort_by(|(a_integration, a), (b_integration, b)| (a_integration, &a.id).cmp(&(b_integration, &b.id)));
-    gateways
-        .into_iter()
-        .map(|(integration_id, gateway)| SnapshotGatewayView { integration_id, gateway: gateway.as_ref().into() })
+        .map(|integration| SnapshotIntegrationView {
+            id: integration.id(),
+            name: integration.name(),
+            gateways: gateways
+                .get(integration.id())
+                .into_iter()
+                .flatten()
+                .map(|gateway| GatewayView::from(gateway.as_ref()))
+                .collect(),
+        })
         .collect()
 }
 
 fn update_event(
     device_service: &DeviceService,
     claim_registry: &ClaimRegistry,
+    integrations: &[Arc<dyn Integration>],
     update: DeviceUpdate,
 ) -> Result<Event, axum::Error> {
     match update {
         DeviceUpdate::PropertyChanged { device, changed } => {
-            property_changed_event(device_service, claim_registry, &device, changed)
+            property_changed_event(device_service, claim_registry, integrations, &device, changed)
         }
-        DeviceUpdate::SnapshotChanged => snapshot_event(device_service, claim_registry),
+        DeviceUpdate::SnapshotChanged => snapshot_event(device_service, claim_registry, integrations),
     }
 }
 
 fn property_changed_event(
     device_service: &DeviceService,
     claim_registry: &ClaimRegistry,
+    integrations: &[Arc<dyn Integration>],
     device: &Device,
     changed: PropertyChange,
 ) -> Result<Event, axum::Error> {
     let property = device.properties.get(&changed.property_id);
     let Some(property) = property else {
         // Can't happen, the store only reports changes to existing properties
-        return snapshot_event(device_service, claim_registry);
+        return snapshot_event(device_service, claim_registry, integrations);
     };
 
     let view = PropertyChangedView {
@@ -123,15 +137,14 @@ enum Update {
 #[derive(Debug, Serialize)]
 struct SnapshotView {
     devices: Vec<DeviceView>,
-    gateways: Vec<SnapshotGatewayView>,
+    integrations: Vec<SnapshotIntegrationView>,
 }
 
 #[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct SnapshotGatewayView {
-    integration_id: &'static str,
-    #[serde(flatten)]
-    gateway: GatewayView,
+struct SnapshotIntegrationView {
+    id: &'static str,
+    name: &'static str,
+    gateways: Vec<GatewayView>,
 }
 
 #[derive(Debug, Serialize)]
@@ -155,9 +168,9 @@ mod tests {
     use super::*;
     use crate::api::devices::router;
     use crate::api::devices::test_support::{device, snapshot_with_devices};
-    use crate::api::test_support::{body_json, create_state_with_snapshot};
+    use crate::api::test_support::{body_json, create_state_with_snapshot, stub_integration};
     use crate::claim_registry::{CHANGES_CAPACITY, ClaimOrigin};
-    use crate::domain::{Device, Gateway, InitiatedBy};
+    use crate::domain::{Device, Gateway, InitiatedBy, IntegrationStatus};
     use crate::store::StoreSnapshot;
     use crate::test_support::DeviceBuilder;
     use axum::body::Body;
@@ -235,6 +248,13 @@ mod tests {
         StoreSnapshot { gateways: Arc::new(gateways), ..Default::default() }
     }
 
+    fn integrations() -> Arc<[Arc<dyn Integration>]> {
+        Arc::new([
+            stub_integration("hue", "Hue", IntegrationStatus::Up),
+            stub_integration("shelly", "Shelly", IntegrationStatus::Up),
+        ])
+    }
+
     fn property_changed(device: Device, property_id: &str) -> DeviceUpdate {
         DeviceUpdate::PropertyChanged {
             changed: PropertyChange {
@@ -259,7 +279,7 @@ mod tests {
     async fn device_events_starts_with_an_empty_snapshot_without_devices() {
         let mut body = call_device_events(fixture(vec![]).state).await.into_body();
 
-        assert_eq!(next_event(&mut body).await, ("snapshot".to_string(), json!({ "devices": [], "gateways": [] })));
+        assert_eq!(next_event(&mut body).await, ("snapshot".to_string(), json!({ "devices": [], "integrations": [] })));
     }
 
     #[tokio::test]
@@ -289,41 +309,46 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn device_events_starts_with_a_snapshot_with_the_gateways_and_their_integration() {
-        let fixture = fixture_with_snapshot(snapshot_with_gateways(vec![("hue", vec![gateway("bridge")])]), 8);
+    async fn device_events_starts_with_a_snapshot_with_the_integrations_and_their_gateways() {
+        let mut fixture = fixture_with_snapshot(snapshot_with_gateways(vec![("hue", vec![gateway("bridge")])]), 8);
+        fixture.state.integrations = integrations();
 
         let mut body = call_device_events(fixture.state).await.into_body();
 
         assert_eq!(
-            next_event(&mut body).await.1["gateways"],
-            json!([{
-                "integrationId": "hue",
-                "id": "bridge",
-                "name": "Hue Bridge",
-                "manufacturer": "Signify Netherlands B.V.",
-                "modelId": "BSB002",
-                "productName": "Hue Bridge",
-                "softwareVersion": "1.68.1968096020",
-                "address": "192.168.1.150"
-            }])
+            next_event(&mut body).await.1["integrations"],
+            json!([
+                {
+                    "id": "hue",
+                    "name": "Hue",
+                    "gateways": [{
+                        "id": "bridge",
+                        "name": "Hue Bridge",
+                        "manufacturer": "Signify Netherlands B.V.",
+                        "modelId": "BSB002",
+                        "productName": "Hue Bridge",
+                        "softwareVersion": "1.68.1968096020",
+                        "address": "192.168.1.150"
+                    }]
+                },
+                { "id": "shelly", "name": "Shelly", "gateways": [] }
+            ])
         );
     }
 
     #[tokio::test]
-    async fn device_events_sorts_the_gateways_by_integration_and_id() {
-        let snapshot = snapshot_with_gateways(vec![
-            ("shelly", vec![gateway("a")]),
-            ("hue", vec![gateway("c"), gateway("b")]),
-            ("other", vec![]),
+    async fn device_events_starts_with_a_snapshot_with_the_integrations_in_their_configured_order() {
+        let mut fixture = fixture(vec![]);
+        fixture.state.integrations = Arc::new([
+            stub_integration("shelly", "Shelly", IntegrationStatus::Up),
+            stub_integration("hue", "Hue", IntegrationStatus::Up),
         ]);
-        let fixture = fixture_with_snapshot(snapshot, 8);
 
         let mut body = call_device_events(fixture.state).await.into_body();
 
-        let gateways = next_event(&mut body).await.1["gateways"].clone();
-        let ids: Vec<_> =
-            gateways.as_array().unwrap().iter().map(|g| (g["integrationId"].clone(), g["id"].clone())).collect();
-        assert_eq!(ids, vec![(json!("hue"), json!("b")), (json!("hue"), json!("c")), (json!("shelly"), json!("a"))]);
+        let integrations = next_event(&mut body).await.1["integrations"].clone();
+        let ids: Vec<_> = integrations.as_array().unwrap().iter().map(|integration| &integration["id"]).collect();
+        assert_eq!(ids, vec!["shelly", "hue"]);
     }
 
     #[tokio::test]
@@ -394,7 +419,8 @@ mod tests {
 
     #[tokio::test]
     async fn device_events_sends_a_snapshot_with_the_gateways_when_they_are_discovered() {
-        let fixture = fixture(vec![]);
+        let mut fixture = fixture(vec![]);
+        fixture.state.integrations = integrations();
         let mut body = call_device_events(fixture.state).await.into_body();
         next_event(&mut body).await;
 
@@ -403,7 +429,7 @@ mod tests {
 
         let (name, data) = next_event(&mut body).await;
         assert_eq!(name, "snapshot");
-        assert_eq!(data["gateways"][0]["id"], "bridge");
+        assert_eq!(data["integrations"][0]["gateways"][0]["id"], "bridge");
     }
 
     #[tokio::test]
