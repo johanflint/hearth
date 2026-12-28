@@ -20,6 +20,7 @@ Device lightWith({
   ({double x, double y})? xy,
 }) => Device(
   id: 'light-1',
+  integrationId: 'hue',
   type: .light,
   manufacturer: 'Signify',
   modelId: 'LCA001',
@@ -65,6 +66,7 @@ Device motionSensorWith({
   double? batteryLevel,
 }) => Device(
   id: 'sensor-1',
+  integrationId: 'hue',
   type: .motionSensor,
   manufacturer: 'Signify',
   modelId: 'SML001',
@@ -115,6 +117,7 @@ Device remoteWith({
   Map<int, DateTime?> buttonsLastChanged = const {},
 }) => Device(
   id: 'remote-1',
+  integrationId: 'hue',
   type: .remote,
   manufacturer: 'Signify',
   modelId: 'RWL022',
@@ -164,6 +167,7 @@ Device contactSensorWith({
   double? batteryLevel,
 }) => Device(
   id: 'contact-1',
+  integrationId: 'hue',
   type: .contactSensor,
   manufacturer: 'Signify',
   modelId: 'SOC001',
@@ -215,6 +219,7 @@ Device contactSensorWith({
 
 Device smartSwitchWith({String? connectivity, List<bool> channels = const []}) => Device(
   id: 'switch-1',
+  integrationId: 'hue',
   type: .smartSwitch,
   manufacturer: 'Shelly Europe Ltd.',
   modelId: 'S3SW-002P16EU',
@@ -237,6 +242,7 @@ Device smartSwitchWith({String? connectivity, List<bool> channels = const []}) =
 
 Device presenceSensorWith({String? connectivity, List<bool> zones = const []}) => Device(
   id: 'presence-1',
+  integrationId: 'hue',
   type: .presenceSensor,
   manufacturer: 'Shelly Europe Ltd.',
   modelId: 'S3PS-0010EU',
@@ -265,6 +271,7 @@ Device presenceSensorWith({String? connectivity, List<bool> zones = const []}) =
 Device unknownDeviceWith({String? connectivity, String? batteryState, double? batteryLevel}) =>
     Device(
       id: 'unknown-1',
+      integrationId: 'hue',
       type: .unknown,
       manufacturer: 'Acme',
       modelId: 'GDO-1',

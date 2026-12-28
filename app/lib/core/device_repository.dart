@@ -1,38 +1,46 @@
 import 'dart:async';
 
 import 'package:hearth_app/core/hearth_client.dart';
-import 'package:hearth_app/domain/device.dart';
+import 'package:hearth_app/domain/store_snapshot.dart';
 
 class DeviceRepository {
   const DeviceRepository(this._client);
 
   final HearthClient _client;
 
-  /// All devices by id, emitted after every change.
+  /// All devices and integrations, emitted after every change.
   /// Unchanged devices keep their instance. Ends with an error when the connection drops, the
   /// next call starts over with a fresh snapshot.
-  Stream<Map<String, Device>> watch() {
-    var devices = const <String, Device>{};
+  Stream<StoreSnapshot> watch() {
+    var snapshot = const StoreSnapshot();
 
     // Transforming instead of looping with await for, so a cancel reaches the connection at once
     return _client.deviceEvents().transform(
       StreamTransformer.fromHandlers(
         handleData: (event, sink) {
-          final updated = applyEvent(devices, event);
-          if (!identical(updated, devices)) {
-            devices = updated;
-            sink.add(devices);
+          final updated = applyEvent(snapshot, event);
+          if (!identical(updated, snapshot)) {
+            snapshot = updated;
+            sink.add(snapshot);
           }
         },
       ),
     );
   }
 
-  Map<String, Device> applyEvent(Map<String, Device> devices, DeviceEvent event) => switch (event) {
-    DevicesSnapshot(:final devices) => {for (final device in devices) device.id: device},
-    DevicePropertyChanged(:final deviceId, :final property) => switch (devices[deviceId]) {
-      final device? => {...devices, deviceId: device.withProperty(property)},
-      null => devices,
+  StoreSnapshot applyEvent(StoreSnapshot snapshot, DeviceEvent event) => switch (event) {
+    DevicesSnapshot(:final devices, :final integrations) => StoreSnapshot(
+      devices: {for (final device in devices) device.id: device},
+      integrations: {for (final integration in integrations) integration.id: integration},
+    ),
+    DevicePropertyChanged(:final deviceId, :final property, :final lastSeen) =>
+      switch (snapshot.devices[deviceId]) {
+        final device? => snapshot.withDevice(device.withProperty(property).withLastSeen(lastSeen)),
+        null => snapshot,
+      },
+    DeviceClaimChanged(:final deviceId, :final claim) => switch (snapshot.devices[deviceId]) {
+      final device? => snapshot.withDevice(device.withClaim(claim)),
+      null => snapshot,
     },
   };
 }

@@ -9,15 +9,7 @@ class ConnectivityDot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).extension<HearthColors>()!;
-    final scheme = Theme.of(context).colorScheme;
-
-    final color = switch (connectivity) {
-      .connected => colors.success,
-      .issues => colors.warning,
-      .disconnected => scheme.error,
-      .unknown => scheme.outline,
-    };
+    final color = connectivity.color(Theme.of(context));
     final filled = connectivity != .unknown;
 
     return DecoratedBox(
@@ -31,11 +23,18 @@ class ConnectivityDot extends StatelessWidget {
   }
 }
 
-extension ConnectivityLabel on Connectivity {
+extension ConnectivityStyle on Connectivity {
   String get label => switch (this) {
     .connected => 'Connected',
     .issues => 'Connection issues',
     .disconnected => 'Unreachable',
     .unknown => 'Unknown',
+  };
+
+  Color color(ThemeData theme) => switch (this) {
+    .connected => theme.extension<HearthColors>()!.success,
+    .issues => theme.extension<HearthColors>()!.warning,
+    .disconnected => theme.colorScheme.error,
+    .unknown => theme.colorScheme.outline,
   };
 }

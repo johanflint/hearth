@@ -19,6 +19,7 @@ final now = DateTime(2026, 12, 18, 15, 30);
 
 const device = Device(
   id: 'light-1',
+  integrationId: 'hue',
   type: .light,
   manufacturer: 'Signify',
   modelId: 'LCA001',

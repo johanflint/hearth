@@ -18,6 +18,7 @@ Device contactSensorWith({
   double? batteryLevel,
 }) => Device(
   id: 'sensor-1',
+  integrationId: 'hue',
   type: .contactSensor,
   manufacturer: 'Signify',
   modelId: 'SOC001',

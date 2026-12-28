@@ -26,6 +26,7 @@ HearthClient clientWith(
     for (final (index, connectivity) in connectivities.indexed)
       {
         'id': 'device-$index',
+        'integrationId': 'hue',
         'type': type,
         'manufacturer': 'Signify',
         'modelId': 'LCA001',
@@ -44,7 +45,8 @@ HearthClient clientWith(
         ],
       },
   ];
-  final snapshot = 'event: snapshot\ndata: ${jsonEncode({'devices': devices})}\n\n';
+  final snapshot =
+      'event: snapshot\ndata: ${jsonEncode({'devices': devices, 'integrations': <Object?>[]})}\n\n';
   final groupList = jsonEncode({
     'groups': [
       for (final MapEntry(key: name, value: deviceIds) in groups.entries)

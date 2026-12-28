@@ -5,6 +5,7 @@ import 'package:hearth_app/domain/property_key.dart';
 
 Device deviceWith(Iterable<Property> properties) => Device(
   id: 'device-1',
+  integrationId: 'hue',
   type: .light,
   manufacturer: 'Signify',
   modelId: 'LCA001',

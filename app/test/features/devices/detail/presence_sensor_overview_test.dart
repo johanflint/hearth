@@ -17,6 +17,7 @@ Device presenceSensorWith({
   bool disconnected = false,
 }) => Device(
   id: 'presence-1',
+  integrationId: 'hue',
   type: .presenceSensor,
   manufacturer: 'Shelly Europe Ltd.',
   modelId: 'S4SN-0U61X',

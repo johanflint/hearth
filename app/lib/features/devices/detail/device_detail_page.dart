@@ -2,10 +2,12 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/group.dart';
+import 'package:hearth_app/domain/integration.dart';
 import 'package:hearth_app/domain/property_key.dart';
 import 'package:hearth_app/features/devices/connectivity_dot.dart';
 import 'package:hearth_app/features/devices/detail/contact_sensor_overview.dart';
 import 'package:hearth_app/features/devices/detail/events_tab.dart';
+import 'package:hearth_app/features/devices/detail/integration_tab.dart';
 import 'package:hearth_app/features/devices/detail/light_overview.dart';
 import 'package:hearth_app/features/devices/detail/motion_sensor_overview.dart';
 import 'package:hearth_app/features/devices/detail/presence_sensor_overview.dart';
@@ -25,10 +27,19 @@ class DeviceDetailPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return BlocSelector<DevicesBloc, DevicesState, (ConnectionStatus, Device?, Group?)>(
-      selector: (state) => (state.status, state.devices[deviceId], state.deviceGroup(deviceId)),
+    return BlocSelector<
+      DevicesBloc,
+      DevicesState,
+      (ConnectionStatus, Device?, Group?, Integration?)
+    >(
+      selector: (state) => (
+        state.status,
+        state.devices[deviceId],
+        state.deviceGroup(deviceId),
+        state.deviceIntegration(deviceId),
+      ),
       builder: (context, selected) {
-        final (status, device, group) = selected;
+        final (status, device, group, integration) = selected;
 
         return Scaffold(
           appBar: AppBar(
@@ -49,7 +60,7 @@ class DeviceDetailPage extends StatelessWidget {
               null when status == .live => const _NotFound(),
               null => const _Loading(),
               final device => DefaultTabController(
-                length: 3,
+                length: 4,
                 child: Column(
                   crossAxisAlignment: .stretch,
                   children: [
@@ -71,6 +82,7 @@ class DeviceDetailPage extends StatelessWidget {
                         Tab(text: 'Overview'),
                         Tab(text: 'Properties'),
                         Tab(text: 'Events'),
+                        Tab(text: 'Integration'),
                       ],
                     ),
                     Expanded(
@@ -79,6 +91,9 @@ class DeviceDetailPage extends StatelessWidget {
                           _TabContent(child: _Overview(device: device)),
                           _TabContent(child: PropertiesTab(device: device)),
                           _TabContent(child: EventsTab(device: device)),
+                          _TabContent(
+                            child: IntegrationTab(device: device, integration: integration),
+                          ),
                         ],
                       ),
                     ),

@@ -10,6 +10,7 @@ final now = DateTime.utc(2026, 12, 2, 20);
 
 Device deviceWith(List<Property> properties) => Device(
   id: 'device-1',
+  integrationId: 'hue',
   type: .unknown,
   manufacturer: 'Signify',
   modelId: 'LCA001',
