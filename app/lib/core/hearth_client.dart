@@ -4,12 +4,14 @@ import 'dart:convert';
 import 'package:hearth_app/core/claim_json.dart';
 import 'package:hearth_app/core/device_json.dart';
 import 'package:hearth_app/core/group_json.dart';
+import 'package:hearth_app/core/integration_json.dart';
 import 'package:hearth_app/core/log_event_json.dart';
 import 'package:hearth_app/core/property_json.dart';
 import 'package:hearth_app/core/server_sent_events.dart';
 import 'package:hearth_app/domain/claim.dart';
 import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/group.dart';
+import 'package:hearth_app/domain/integration.dart';
 import 'package:hearth_app/domain/log_event.dart';
 import 'package:hearth_app/domain/property.dart';
 import 'package:http/http.dart' as http;
@@ -93,8 +95,19 @@ final class HearthClient {
         _log.warning('Skipping malformed device in snapshot', error, stackTrace);
       }
     }
-    _log.info('Received a snapshot with ${devices.length} devices');
-    return DevicesSnapshot(devices);
+    final integrations = <Integration>[];
+    for (final integration in json['integrations']! as List<Object?>) {
+      try {
+        integrations.add(integrationFromJson(integration as Map<String, Object?>));
+      } catch (error, stackTrace) {
+        _log.warning('Skipping malformed integration in snapshot', error, stackTrace);
+      }
+    }
+
+    _log.info(
+      'Received a snapshot with ${devices.length} devices and ${integrations.length} integrations',
+    );
+    return DevicesSnapshot(devices, integrations);
   }
 
   DevicePropertyChanged _parsePropertyChanged(Map<String, Object?> json) {
@@ -216,9 +229,10 @@ sealed class DeviceEvent {
 }
 
 final class DevicesSnapshot extends DeviceEvent {
-  const DevicesSnapshot(this.devices);
+  const DevicesSnapshot(this.devices, this.integrations);
 
   final List<Device> devices;
+  final List<Integration> integrations;
 }
 
 final class DevicePropertyChanged extends DeviceEvent {

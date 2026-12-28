@@ -49,7 +49,7 @@ String snapshotOf(List<Entry> entries) {
         ],
       },
   ];
-  return 'event: snapshot\ndata: ${jsonEncode({'devices': devices})}\n\n';
+  return 'event: snapshot\ndata: ${jsonEncode({'devices': devices, 'integrations': <Object?>[]})}\n\n';
 }
 
 /// The server side of the device events connection.

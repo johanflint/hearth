@@ -7,6 +7,7 @@ import 'package:hearth_app/core/hearth_client.dart';
 import 'package:hearth_app/domain/claim.dart';
 import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/property.dart';
+import 'package:hearth_app/domain/store_snapshot.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
@@ -43,9 +44,13 @@ const externalClaimJson = {
 
 bool isOn(Device device) => (device.properties['on']! as BooleanProperty).value;
 
-String snapshotOf(Iterable<String> ids) =>
+/// A snapshot with a device per id, and an integration per id.
+String snapshotOf(Iterable<String> ids, {Iterable<String> integrationIds = const []}) =>
     'event: snapshot\ndata: ${jsonEncode({
       'devices': [for (final id in ids) deviceJson(id)],
+      'integrations': [
+        for (final id in integrationIds) {'id': id, 'name': 'Integration $id', 'gateways': <Object?>[]},
+      ],
     })}\n\n';
 
 DeviceRepository repositoryFor(Stream<String> body, {int status = 200}) => DeviceRepository(
@@ -58,17 +63,61 @@ DeviceRepository repositoryFor(Stream<String> body, {int status = 200}) => Devic
   ),
 );
 
+/// The devices of every snapshot the repository emits.
+Future<List<Map<String, Device>>> devicesOf(DeviceRepository repository) async => [
+  for (final snapshot in await repository.watch().toList()) snapshot.devices,
+];
+
 void main() {
   group('DeviceRepository.watch', () {
     test('emits the devices of a snapshot by id', () async {
       final repository = repositoryFor(Stream.value(snapshotOf(['a', 'b'])));
 
-      final emitted = await repository.watch().toList();
+      final emitted = await devicesOf(repository);
 
       expect(emitted, hasLength(1));
       expect(emitted.single.keys, ['a', 'b']);
       expect(emitted.single['a']!.name, 'Light a');
       expect(emitted.single['a']!.type, DeviceType.light);
+    });
+
+    test('emits the integrations of a snapshot by id', () async {
+      final repository = repositoryFor(
+        Stream.value(snapshotOf(['a'], integrationIds: ['shelly', 'hue'])),
+      );
+
+      final snapshot = (await repository.watch().toList()).single;
+
+      expect(snapshot.integrations.keys, ['shelly', 'hue']);
+      expect(snapshot.integrations['hue']!.name, 'Integration hue');
+    });
+
+    test('a later snapshot replaces the integrations', () async {
+      final repository = repositoryFor(
+        Stream.fromIterable([
+          snapshotOf(['a'], integrationIds: ['hue']),
+          snapshotOf(['a']),
+        ]),
+      );
+
+      final emitted = await repository.watch().toList();
+
+      expect(emitted.last.integrations, isEmpty);
+    });
+
+    test('keeps the integrations when a device changes', () async {
+      final repository = repositoryFor(
+        Stream.fromIterable([
+          snapshotOf(['a'], integrationIds: ['hue']),
+          propertyChanged('a', value: true),
+          claimChanged('a', claimed: true),
+        ]),
+      );
+
+      final [snapshot, propertyChange, claimChange] = await repository.watch().toList();
+
+      expect(propertyChange.integrations, same(snapshot.integrations));
+      expect(claimChange.integrations, same(snapshot.integrations));
     });
 
     test('a later snapshot replaces the devices, dropping those that are gone', () async {
@@ -79,7 +128,7 @@ void main() {
         ]),
       );
 
-      final emitted = await repository.watch().toList();
+      final emitted = await devicesOf(repository);
 
       expect(emitted.map((devices) => devices.keys.toList()), [
         ['a', 'b'],
@@ -95,7 +144,7 @@ void main() {
         ]),
       );
 
-      final emitted = await repository.watch().toList();
+      final emitted = await devicesOf(repository);
 
       expect(emitted, hasLength(2));
       final [before, after] = emitted;
@@ -113,7 +162,7 @@ void main() {
         ]),
       );
 
-      final emitted = await repository.watch().toList();
+      final emitted = await devicesOf(repository);
 
       expect(emitted, hasLength(1));
     });
@@ -132,7 +181,7 @@ void main() {
         ]),
       );
 
-      final emitted = await repository.watch().toList();
+      final emitted = await devicesOf(repository);
 
       expect(emitted, hasLength(2));
       final [before, after] = emitted;
@@ -151,7 +200,7 @@ void main() {
         ]),
       );
 
-      final emitted = await repository.watch().toList();
+      final emitted = await devicesOf(repository);
 
       expect(emitted.last['a']!.claim, isNull);
     });
@@ -165,7 +214,7 @@ void main() {
         ]),
       );
 
-      final emitted = await repository.watch().toList();
+      final emitted = await devicesOf(repository);
 
       expect(emitted.last['a']!.claim, isNotNull);
     });
@@ -178,7 +227,7 @@ void main() {
         ]),
       );
 
-      final emitted = await repository.watch().toList();
+      final emitted = await devicesOf(repository);
 
       expect(emitted, hasLength(1));
     });
@@ -222,7 +271,7 @@ void main() {
 
       await expectLater(
         repository.watch(),
-        emitsInOrder([isA<Map<String, Device>>(), emitsError(isA<ConnectionDropped>()), emitsDone]),
+        emitsInOrder([isA<StoreSnapshot>(), emitsError(isA<ConnectionDropped>()), emitsDone]),
       );
     });
   });

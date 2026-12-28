@@ -35,6 +35,20 @@ const groupJson = {
   'owner': 'hearth',
 };
 
+const integrationJson = {
+  'id': 'hue',
+  'name': 'Hue',
+  'gateways': [
+    {
+      'id': 'bridge-1',
+      'name': 'Hue Bridge',
+      'manufacturer': 'Signify',
+      'modelId': 'BSB002',
+      'productName': 'Hue Bridge',
+    },
+  ],
+};
+
 String sse(String event, Object data) => 'event: $event\ndata: ${jsonEncode(data)}\n\n';
 
 String change(String deviceId, {bool value = true}) => sse(propertyChanged, {
@@ -118,6 +132,7 @@ void main() {
         bytes([
           sse(snapshot, {
             'devices': [lightJson],
+            'integrations': <Object?>[],
           }),
         ]),
       );
@@ -130,10 +145,28 @@ void main() {
       expect(devices.single.type, DeviceType.light);
     });
 
+    test('parses the integrations of a snapshot', () async {
+      final client = clientStreaming(
+        bytes([
+          sse(snapshot, {
+            'devices': <Object?>[],
+            'integrations': [integrationJson],
+          }),
+        ]),
+      );
+
+      final events = await client.deviceEvents().toList();
+
+      final integration = (events.single as DevicesSnapshot).integrations.single;
+      expect(integration.id, 'hue');
+      expect(integration.name, 'Hue');
+      expect(integration.gateways.single.id, 'bridge-1');
+    });
+
     test('parses an empty snapshot', () async {
       final client = clientStreaming(
         bytes([
-          sse(snapshot, {'devices': <Object>[]}),
+          sse(snapshot, {'devices': <Object>[], 'integrations': <Object>[]}),
         ]),
       );
 
@@ -205,6 +238,7 @@ void main() {
         bytes([
           sse(snapshot, {
             'devices': [lightJson],
+            'integrations': <Object?>[],
           }),
           change('a'),
           change('b'),
@@ -258,6 +292,7 @@ void main() {
           'devices': [
             {...lightJson, 'name': 'Café'},
           ],
+          'integrations': <Object?>[],
         }),
       );
       final split = encoded.indexOf(0xC3) + 1; // between the two bytes of 'é'
@@ -349,6 +384,7 @@ void main() {
               {...lightJson}..remove('id'),
               lightJson,
             ],
+            'integrations': <Object?>[],
           }),
         ]),
       );
@@ -356,6 +392,39 @@ void main() {
       final events = await client.deviceEvents().toList();
 
       expect((events.single as DevicesSnapshot).devices.single.id, 'light-1');
+    });
+
+    test('skips a malformed integration but keeps the others in the snapshot', () async {
+      final client = clientStreaming(
+        bytes([
+          sse(snapshot, {
+            'devices': <Object?>[],
+            'integrations': [
+              {...integrationJson}..remove('id'),
+              integrationJson,
+            ],
+          }),
+        ]),
+      );
+
+      final events = await client.deviceEvents().toList();
+
+      expect((events.single as DevicesSnapshot).integrations.single.id, 'hue');
+    });
+
+    test('skips a snapshot without integrations', () async {
+      final client = clientStreaming(
+        bytes([
+          sse(snapshot, {
+            'devices': [lightJson],
+          }),
+          change('a'),
+        ]),
+      );
+
+      final events = await client.deviceEvents().toList();
+
+      expect(events.single, isA<DevicePropertyChanged>());
     });
 
     test('skips a snapshot without devices', () async {
@@ -385,6 +454,7 @@ void main() {
     test('joins multiple data lines with a newline', () async {
       final json = const JsonEncoder.withIndent('  ').convert({
         'devices': [lightJson],
+        'integrations': <Object?>[],
       });
       final data = json.split('\n').map((line) => 'data: $line').join('\n');
       final client = clientStreaming(bytes(['event: snapshot\n$data\n\n']));
@@ -395,7 +465,7 @@ void main() {
     });
 
     test('accepts fields without a space after the colon', () async {
-      final json = jsonEncode({'devices': <Object?>[]});
+      final json = jsonEncode({'devices': <Object?>[], 'integrations': <Object?>[]});
       final client = clientStreaming(bytes(['event:snapshot\ndata:$json\n\n']));
 
       final events = await client.deviceEvents().toList();
@@ -744,6 +814,7 @@ void main() {
         bytes([
           sse(snapshot, {
             'devices': [lightJson],
+            'integrations': <Object?>[],
           }),
           change('light-1'),
         ]),
@@ -754,7 +825,7 @@ void main() {
       expect(records.map((r) => r.message), [
         'Connecting to http://hearth.local:8080/api/devices/events...',
         'Connected, waiting for events',
-        'Received a snapshot with 1 devices',
+        'Received a snapshot with 1 devices and 0 integrations',
         'light-1 changed on',
         'Disconnected from http://hearth.local:8080/api/devices/events',
       ]);

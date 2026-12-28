@@ -7,6 +7,7 @@ import 'package:hearth_app/core/device_repository.dart';
 import 'package:hearth_app/core/group_repository.dart';
 import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/group.dart';
+import 'package:hearth_app/domain/integration.dart';
 import 'package:hearth_app/domain/property_key.dart';
 
 class DevicesBloc extends Bloc<DevicesEvent, DevicesState> {
@@ -48,7 +49,12 @@ class DevicesBloc extends Bloc<DevicesEvent, DevicesState> {
 
         await emit.forEach(
           _deviceRepository.watch(),
-          onData: (devices) => DevicesState(status: .live, devices: devices, groups: groups),
+          onData: (snapshot) => DevicesState(
+            status: .live,
+            devices: snapshot.devices,
+            groups: groups,
+            integrations: snapshot.integrations,
+          ),
         );
       } on Exception catch (error, stackTrace) {
         addError(error, stackTrace);
@@ -59,7 +65,14 @@ class DevicesBloc extends Bloc<DevicesEvent, DevicesState> {
       }
 
       // Keep showing the last known devices; the server sends a fresh snapshot on reconnect
-      emit(DevicesState(status: .reconnecting, devices: state.devices, groups: state.groups));
+      emit(
+        DevicesState(
+          status: .reconnecting,
+          devices: state.devices,
+          groups: state.groups,
+          integrations: state.integrations,
+        ),
+      );
       await Future.any([Future<void>.delayed(retryDelay), _closing.future]);
       // Closing wakes the delay before the emitter is done
       if (_closing.isCompleted) {
@@ -81,14 +94,24 @@ enum ConnectionStatus { connecting, live, reconnecting }
 
 @immutable
 class DevicesState {
-  const DevicesState({this.status = .connecting, this.devices = const {}, this.groups = const []});
+  const DevicesState({
+    this.status = .connecting,
+    this.devices = const {},
+    this.integrations = const {},
+    this.groups = const [],
+  });
 
   final ConnectionStatus status;
   final Map<String, Device> devices;
+
+  /// By id.
+  final Map<String, Integration> integrations;
   final List<Group> groups;
 
   int get disconnectedCount => devices.values.where((device) => device.isUnreachable).length;
 
   Group? deviceGroup(String deviceId) =>
       groups.firstWhereOrNull((group) => group.deviceIds.contains(deviceId));
+
+  Integration? deviceIntegration(String deviceId) => integrations[devices[deviceId]?.integrationId];
 }

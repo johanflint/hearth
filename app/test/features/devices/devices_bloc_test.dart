@@ -10,7 +10,8 @@ import 'package:hearth_app/features/devices/devices_bloc.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
-String snapshotOf(Iterable<String> ids) {
+/// A snapshot with a Hue device per id, and the Hue integration with a gateway per gateway id.
+String snapshotOf(Iterable<String> ids, {Iterable<String> gatewayIds = const []}) {
   final devices = [
     for (final id in ids)
       {
@@ -25,7 +26,23 @@ String snapshotOf(Iterable<String> ids) {
         'properties': <Object?>[],
       },
   ];
-  return 'event: snapshot\ndata: ${jsonEncode({'devices': devices})}\n\n';
+  final integrations = [
+    {
+      'id': 'hue',
+      'name': 'Hue',
+      'gateways': [
+        for (final id in gatewayIds)
+          {
+            'id': id,
+            'name': 'Gateway $id',
+            'manufacturer': 'Signify',
+            'modelId': 'BSB002',
+            'productName': 'Hue Bridge',
+          },
+      ],
+    },
+  ];
+  return 'event: snapshot\ndata: ${jsonEncode({'devices': devices, 'integrations': integrations})}\n\n';
 }
 
 /// Serves one response per connection attempt: a body to stream, or a status to fail with.
@@ -92,6 +109,14 @@ Matcher state(ConnectionStatus status, List<String> deviceIds) => isA<DevicesSta
     .having((state) => state.status, 'status', status)
     .having((state) => state.devices.keys.toList(), 'device ids', deviceIds);
 
+Matcher withGateways(ConnectionStatus status, List<String> gatewayIds) => isA<DevicesState>()
+    .having((state) => state.status, 'status', status)
+    .having(
+      (state) => state.integrations['hue']?.gateways.map((gateway) => gateway.id).toList(),
+      'gateway ids',
+      gatewayIds,
+    );
+
 Matcher withGroups(ConnectionStatus status, List<String> groupNames) => isA<DevicesState>()
     .having((state) => state.status, 'status', status)
     .having((state) => state.groups.map((group) => group.name).toList(), 'groups', groupNames);
@@ -137,6 +162,30 @@ void main() {
       bloc.add(const DevicesStarted());
 
       await states;
+    },
+  );
+
+  test(
+    'keeps the last integrations while reconnecting, then replaces them with the new snapshot',
+    () async {
+      final bloc = blocFor([
+        serving(Stream.value(snapshotOf(['a'], gatewayIds: ['bridge-1']))),
+        serving(Stream.value(snapshotOf(['a'], gatewayIds: ['bridge-2']))),
+      ]);
+      addTearDown(bloc.close);
+
+      final states = expectLater(
+        bloc.stream,
+        emitsInOrder([
+          withGateways(ConnectionStatus.live, ['bridge-1']),
+          withGateways(ConnectionStatus.reconnecting, ['bridge-1']),
+          withGateways(ConnectionStatus.live, ['bridge-2']),
+        ]),
+      );
+      bloc.add(const DevicesStarted());
+
+      await states;
+      expect(bloc.state.deviceIntegration('a')?.name, 'Hue');
     },
   );
 

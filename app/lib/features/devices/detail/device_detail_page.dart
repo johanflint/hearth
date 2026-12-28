@@ -2,6 +2,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/group.dart';
+import 'package:hearth_app/domain/integration.dart';
 import 'package:hearth_app/domain/property_key.dart';
 import 'package:hearth_app/features/devices/connectivity_dot.dart';
 import 'package:hearth_app/features/devices/detail/contact_sensor_overview.dart';
@@ -26,10 +27,19 @@ class DeviceDetailPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return BlocSelector<DevicesBloc, DevicesState, (ConnectionStatus, Device?, Group?)>(
-      selector: (state) => (state.status, state.devices[deviceId], state.deviceGroup(deviceId)),
+    return BlocSelector<
+      DevicesBloc,
+      DevicesState,
+      (ConnectionStatus, Device?, Group?, Integration?)
+    >(
+      selector: (state) => (
+        state.status,
+        state.devices[deviceId],
+        state.deviceGroup(deviceId),
+        state.deviceIntegration(deviceId),
+      ),
       builder: (context, selected) {
-        final (status, device, group) = selected;
+        final (status, device, group, integration) = selected;
 
         return Scaffold(
           appBar: AppBar(
@@ -81,7 +91,9 @@ class DeviceDetailPage extends StatelessWidget {
                           _TabContent(child: _Overview(device: device)),
                           _TabContent(child: PropertiesTab(device: device)),
                           _TabContent(child: EventsTab(device: device)),
-                          _TabContent(child: IntegrationTab(device: device)),
+                          _TabContent(
+                            child: IntegrationTab(device: device, integration: integration),
+                          ),
                         ],
                       ),
                     ),
