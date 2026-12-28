@@ -1,10 +1,12 @@
 import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/integration.dart';
 import 'package:hearth_app/domain/property_key.dart';
+import 'package:hearth_app/features/devices/claim_extension.dart';
 import 'package:hearth_app/features/devices/connectivity_dot.dart';
 import 'package:hearth_app/features/devices/date_time_extension.dart';
 import 'package:hearth_app/features/devices/property_extension.dart';
 import 'package:hearth_app/theme/dimensions.dart';
+import 'package:hearth_app/theme/hearth_colors.dart';
 import 'package:hearth_app/widgets/clock.dart';
 import 'package:hearth_app/widgets/section.dart';
 import 'package:material_ui/material_ui.dart';
@@ -65,6 +67,17 @@ class IntegrationTab extends StatelessWidget {
                     ),
                   if (device.property(PropertyKeys.batteryLevel)?.format() case final battery?)
                     _IntegrationTile(title: 'Battery', value: battery),
+                  if (device.claimable)
+                    switch (device.claim) {
+                      null => const _IntegrationTile(title: 'Claim', value: 'None'),
+                      final claim => Clock(
+                        builder: (context, now) => _IntegrationTile(
+                          title: 'Claim',
+                          value: '${claim.origin.label} · ${claim.claimedAt.timeAgo(now)}',
+                          color: Theme.of(context).extension<HearthColors>()!.warning,
+                        ),
+                      ),
+                    },
                 ],
               ).toList(),
             ),

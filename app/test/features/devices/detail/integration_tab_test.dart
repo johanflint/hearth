@@ -1,5 +1,6 @@
 import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hearth_app/domain/claim.dart';
 import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/integration.dart';
 import 'package:hearth_app/domain/property.dart';
@@ -17,6 +18,8 @@ Device device({
   String? connectivity,
   double? batteryLevel,
   DateTime? lastSeen,
+  bool claimable = false,
+  Claim? claim,
 }) => Device(
   id: 'device-1',
   integrationId: integrationId,
@@ -25,7 +28,7 @@ Device device({
   modelId: 'LCA001',
   productName: productName,
   name: 'Desk lamp',
-  claimable: false,
+  claimable: claimable,
   properties: {
     if (connectivity != null)
       'connectivity': EnumValueProperty(
@@ -45,6 +48,7 @@ Device device({
       ),
   },
   lastSeen: lastSeen,
+  claim: claim,
 );
 
 Gateway gateway(String id, String name) => Gateway(
@@ -173,6 +177,30 @@ void main() {
       await pumpTab(tester, device());
 
       expect(rows(tester, diagnostics), [('Connectivity', 'Unknown')]);
+    });
+
+    testWidgets('shows who holds the claim and since when', (tester) async {
+      final claim = Claim(
+        origin: const ExternalClaimOrigin(),
+        claimedAt: now.subtract(const Duration(minutes: 5)),
+      );
+      await pumpTab(tester, device(claimable: true, claim: claim));
+
+      expect(rows(tester, diagnostics).last, ('Claim', 'Manual · 5 min ago'));
+    });
+
+    testWidgets('colours a held claim as a warning', (tester) async {
+      final claim = Claim(origin: const ExternalClaimOrigin(), claimedAt: now);
+      await pumpTab(tester, device(claimable: true, claim: claim));
+
+      final colors = hearthTheme(.light).extension<HearthColors>()!;
+      expect(tester.widget<Text>(find.text('Manual · just now')).style?.color, colors.warning);
+    });
+
+    testWidgets('shows no claim for a claimable device nobody holds', (tester) async {
+      await pumpTab(tester, device(claimable: true));
+
+      expect(rows(tester, diagnostics).last, ('Claim', 'None'));
     });
 
     testWidgets('fits a long product name on a narrow phone', (tester) async {
