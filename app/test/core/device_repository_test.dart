@@ -31,8 +31,8 @@ Map<String, Object?> booleanJson(bool value) => {
   'value': value,
 };
 
-String propertyChanged(String deviceId, {required bool value}) =>
-    'event: propertyChanged\ndata: ${jsonEncode({'deviceId': deviceId, 'propertyId': 'on', 'property': booleanJson(value)})}\n\n';
+String propertyChanged(String deviceId, {required bool value, String? lastSeen}) =>
+    'event: propertyChanged\ndata: ${jsonEncode({'deviceId': deviceId, 'propertyId': 'on', 'property': booleanJson(value), 'lastSeen': lastSeen})}\n\n';
 
 String claimChanged(String deviceId, {required bool claimed}) =>
     'event: claimChanged\ndata: ${jsonEncode({'deviceId': deviceId, 'claim': claimed ? externalClaimJson : null})}\n\n';
@@ -152,6 +152,34 @@ void main() {
       expect(isOn(after['a']!), isTrue);
       expect(after['a']!.name, 'Light a');
       expect(after['b'], same(before['b']));
+    });
+
+    test('updates when the device was last seen with a property change', () async {
+      final repository = repositoryFor(
+        Stream.fromIterable([
+          snapshotOf(['a']),
+          propertyChanged('a', value: true, lastSeen: '2026-12-07T21:00:00Z'),
+        ]),
+      );
+
+      final emitted = await devicesOf(repository);
+
+      expect(emitted.first['a']!.lastSeen, isNull);
+      expect(emitted.last['a']!.lastSeen, DateTime.utc(2026, 12, 7, 21));
+    });
+
+    test('keeps when the device was last seen when its claim changes', () async {
+      final repository = repositoryFor(
+        Stream.fromIterable([
+          snapshotOf(['a']),
+          propertyChanged('a', value: true, lastSeen: '2026-12-07T21:00:00Z'),
+          claimChanged('a', claimed: true),
+        ]),
+      );
+
+      final emitted = await devicesOf(repository);
+
+      expect(emitted.last['a']!.lastSeen, DateTime.utc(2026, 12, 7, 21));
     });
 
     test('ignores a property change for an unknown device', () async {

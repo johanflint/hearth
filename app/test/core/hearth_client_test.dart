@@ -188,6 +188,7 @@ void main() {
               'kind': 'boolean',
               'value': false,
             },
+            'lastSeen': '2026-12-07T21:00:00Z',
           }),
         ]),
       );
@@ -197,6 +198,15 @@ void main() {
       final change = events.single as DevicePropertyChanged;
       expect(change.deviceId, 'light-1');
       expect(change.property, isA<BooleanProperty>().having((p) => p.value, 'value', isFalse));
+      expect(change.lastSeen, DateTime.utc(2026, 12, 7, 21));
+    });
+
+    test('parses a property change of a device that was never seen', () async {
+      final client = clientStreaming(bytes([change('light-1')]));
+
+      final events = await client.deviceEvents().toList();
+
+      expect((events.single as DevicePropertyChanged).lastSeen, isNull);
     });
 
     test('parses a claim change', () async {

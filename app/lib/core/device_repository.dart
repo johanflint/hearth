@@ -33,10 +33,11 @@ class DeviceRepository {
       devices: {for (final device in devices) device.id: device},
       integrations: {for (final integration in integrations) integration.id: integration},
     ),
-    DevicePropertyChanged(:final deviceId, :final property) => switch (snapshot.devices[deviceId]) {
-      final device? => snapshot.withDevice(device.withProperty(property)),
-      null => snapshot,
-    },
+    DevicePropertyChanged(:final deviceId, :final property, :final lastSeen) =>
+      switch (snapshot.devices[deviceId]) {
+        final device? => snapshot.withDevice(device.withProperty(property).withLastSeen(lastSeen)),
+        null => snapshot,
+      },
     DeviceClaimChanged(:final deviceId, :final claim) => switch (snapshot.devices[deviceId]) {
       final device? => snapshot.withDevice(device.withClaim(claim)),
       null => snapshot,

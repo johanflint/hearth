@@ -14,6 +14,7 @@ class Device {
     required this.name,
     required this.claimable,
     required this.properties,
+    this.lastSeen,
     this.claim,
   });
 
@@ -26,6 +27,7 @@ class Device {
   final String name;
   final bool claimable;
   final Map<String, Property> properties;
+  final DateTime? lastSeen;
   final Claim? claim;
 
   Device withProperty(Property property) => Device(
@@ -38,6 +40,21 @@ class Device {
     name: name,
     claimable: claimable,
     properties: {...properties, property.name: property},
+    lastSeen: lastSeen,
+    claim: claim,
+  );
+
+  Device withLastSeen(DateTime? lastSeen) => Device(
+    id: id,
+    integrationId: integrationId,
+    type: type,
+    manufacturer: manufacturer,
+    modelId: modelId,
+    productName: productName,
+    name: name,
+    claimable: claimable,
+    properties: properties,
+    lastSeen: lastSeen,
     claim: claim,
   );
 
@@ -51,6 +68,7 @@ class Device {
     name: name,
     claimable: claimable,
     properties: properties,
+    lastSeen: lastSeen,
     claim: claim,
   );
 }

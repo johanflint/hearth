@@ -114,6 +114,7 @@ final class HearthClient {
     final event = DevicePropertyChanged(
       deviceId: json['deviceId']! as String,
       property: propertyFromJson(json['property']! as Map<String, Object?>),
+      lastSeen: DateTime.tryParse(json['lastSeen'] as String? ?? ''),
     );
     _log.fine('${event.deviceId} changed ${event.property.name}');
     return event;
@@ -236,10 +237,11 @@ final class DevicesSnapshot extends DeviceEvent {
 }
 
 final class DevicePropertyChanged extends DeviceEvent {
-  const DevicePropertyChanged({required this.deviceId, required this.property});
+  const DevicePropertyChanged({required this.deviceId, required this.property, this.lastSeen});
 
   final String deviceId;
   final Property property;
+  final DateTime? lastSeen;
 }
 
 final class DeviceClaimChanged extends DeviceEvent {

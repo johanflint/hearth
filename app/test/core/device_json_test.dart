@@ -15,6 +15,7 @@ Map<String, Object?> device({
   String type = 'light',
   bool claimable = false,
   List<Object?> properties = const [],
+  String? lastSeen,
   Map<String, Object?>? claim,
 }) => {
   'id': 'device-1',
@@ -26,6 +27,7 @@ Map<String, Object?> device({
   'name': 'OmniGlow',
   'claimable': claimable,
   'properties': properties,
+  'lastSeen': lastSeen,
   'claim': claim,
 };
 
@@ -50,7 +52,18 @@ void main() {
       expect(result.name, 'OmniGlow');
       expect(result.claimable, isTrue);
       expect(result.properties, isEmpty);
+      expect(result.lastSeen, isNull);
       expect(result.claim, isNull);
+    });
+
+    test('parses when the device was last seen', () {
+      final result = parse(device(lastSeen: '2026-12-07T21:00:00Z'));
+
+      expect(result.lastSeen, DateTime.utc(2026, 12, 7, 21));
+    });
+
+    test('has no last seen when the field is absent', () {
+      expect(parse(device()..remove('lastSeen')).lastSeen, isNull);
     });
 
     test('parses the claim', () {

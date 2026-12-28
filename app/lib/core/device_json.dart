@@ -20,6 +20,7 @@ Device deviceFromJson(Map<String, Object?> json) {
     name: json['name']! as String,
     claimable: json['claimable']! as bool,
     properties: {for (final property in properties) property.name: property},
+    lastSeen: DateTime.tryParse(json['lastSeen'] as String? ?? ''),
     claim: claimFromJson(json['claim']),
   );
 }
