@@ -1,11 +1,23 @@
+import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/integration.dart';
+import 'package:hearth_app/domain/property.dart';
 import 'package:hearth_app/features/devices/detail/integration_tab.dart';
+import 'package:hearth_app/theme/hearth_colors.dart';
 import 'package:hearth_app/theme/hearth_theme.dart';
+import 'package:hearth_app/widgets/section.dart';
 import 'package:material_ui/material_ui.dart';
 
-Device device({String? integrationId = 'hue', String productName = 'Hue color lamp'}) => Device(
+final now = DateTime.utc(2026, 12, 7, 21);
+
+Device device({
+  String? integrationId = 'hue',
+  String productName = 'Hue color lamp',
+  String? connectivity,
+  double? batteryLevel,
+  DateTime? lastSeen,
+}) => Device(
   id: 'device-1',
   integrationId: integrationId,
   type: .light,
@@ -14,7 +26,25 @@ Device device({String? integrationId = 'hue', String productName = 'Hue color la
   productName: productName,
   name: 'Desk lamp',
   claimable: false,
-  properties: const {},
+  properties: {
+    if (connectivity != null)
+      'connectivity': EnumValueProperty(
+        name: 'connectivity',
+        type: .connectivity,
+        readonly: true,
+        value: connectivity,
+        allowedValues: const ['connected', 'issues', 'disconnected', 'unknown'],
+      ),
+    if (batteryLevel != null)
+      'batteryLevel': NumberProperty(
+        name: 'batteryLevel',
+        type: .batteryLevel,
+        readonly: true,
+        unit: .percentage,
+        value: batteryLevel,
+      ),
+  },
+  lastSeen: lastSeen,
 );
 
 Gateway gateway(String id, String name) => Gateway(
@@ -29,20 +59,25 @@ Integration hue({List<Gateway> gateways = const []}) =>
     Integration(id: 'hue', name: 'Philips Hue', gateways: gateways);
 
 void main() {
-  Future<void> pumpTab(WidgetTester tester, Device device, {Integration? integration}) =>
-      tester.pumpWidget(
-        MaterialApp(
-          theme: hearthTheme(.light),
-          home: Scaffold(
-            body: SingleChildScrollView(
-              child: IntegrationTab(device: device, integration: integration),
-            ),
+  Future<void> pumpTab(WidgetTester tester, Device device, {Integration? integration}) => withClock(
+    Clock.fixed(now),
+    () => tester.pumpWidget(
+      MaterialApp(
+        theme: hearthTheme(.light),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: IntegrationTab(device: device, integration: integration),
           ),
         ),
-      );
+      ),
+    ),
+  );
 
-  List<(String, String)> rows(WidgetTester tester) => [
-    for (final tile in tester.widgetList<ListTile>(find.byType(ListTile)))
+  /// The title and value of each row in [card].
+  List<(String, String)> rows(WidgetTester tester, Finder card) => [
+    for (final tile in tester.widgetList<ListTile>(
+      find.descendant(of: card, matching: find.byType(ListTile)),
+    ))
       (
         (tile.title! as Text).data!,
         tester
@@ -53,13 +88,19 @@ void main() {
       ),
   ];
 
+  final info = find.byType(Card).first;
+  final diagnostics = find.descendant(
+    of: find.widgetWithText(Section, 'Diagnostics'),
+    matching: find.byType(Card),
+  );
+
   Finder resource(String text) => find.text(text, findRichText: true);
 
   group('IntegrationTab', () {
     testWidgets('shows where the device comes from', (tester) async {
       await pumpTab(tester, device(), integration: hue());
 
-      expect(rows(tester), [
+      expect(rows(tester, info), [
         ('Integration', 'Philips Hue'),
         ('Manufacturer', 'Signify'),
         ('Model', 'LCA001'),
@@ -71,13 +112,13 @@ void main() {
     testWidgets('shows the integration id when the server does not send it', (tester) async {
       await pumpTab(tester, device());
 
-      expect(rows(tester).first, ('Integration', 'hue'));
+      expect(rows(tester, info).first, ('Integration', 'hue'));
     });
 
     testWidgets('shows a dash for a device without an integration', (tester) async {
       await pumpTab(tester, device(integrationId: null));
 
-      expect(rows(tester).first, ('Integration', '—'));
+      expect(rows(tester, info).first, ('Integration', '—'));
     });
 
     testWidgets('nests the device under the gateways of its integration', (tester) async {
@@ -102,6 +143,36 @@ void main() {
       await pumpTab(tester, device(), integration: hue());
 
       expect(find.text('Resource hierarchy'), findsNothing);
+    });
+
+    testWidgets('shows the diagnostics of the device', (tester) async {
+      await pumpTab(
+        tester,
+        device(
+          connectivity: 'connected',
+          lastSeen: now.subtract(const Duration(minutes: 5)),
+          batteryLevel: 56,
+        ),
+      );
+
+      expect(rows(tester, diagnostics), [
+        ('Connectivity', 'Connected'),
+        ('Last communication', '5 min ago'),
+        ('Battery', '56%'),
+      ]);
+    });
+
+    testWidgets('colours the connectivity by its state', (tester) async {
+      await pumpTab(tester, device(connectivity: 'connected'));
+
+      final colors = hearthTheme(.light).extension<HearthColors>()!;
+      expect(tester.widget<Text>(find.text('Connected')).style?.color, colors.success);
+    });
+
+    testWidgets('leaves out what a device does not report', (tester) async {
+      await pumpTab(tester, device());
+
+      expect(rows(tester, diagnostics), [('Connectivity', 'Unknown')]);
     });
 
     testWidgets('fits a long product name on a narrow phone', (tester) async {

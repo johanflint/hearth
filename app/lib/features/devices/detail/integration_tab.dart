@@ -1,6 +1,11 @@
 import 'package:hearth_app/domain/device.dart';
 import 'package:hearth_app/domain/integration.dart';
+import 'package:hearth_app/domain/property_key.dart';
+import 'package:hearth_app/features/devices/connectivity_dot.dart';
+import 'package:hearth_app/features/devices/date_time_extension.dart';
+import 'package:hearth_app/features/devices/property_extension.dart';
 import 'package:hearth_app/theme/dimensions.dart';
+import 'package:hearth_app/widgets/clock.dart';
 import 'package:hearth_app/widgets/section.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -40,23 +45,49 @@ class IntegrationTab extends StatelessWidget {
             title: 'Resource hierarchy',
             child: _ResourceHierarchy(integration: integration, device: device),
           ),
+        Section(
+          title: 'Diagnostics',
+          child: Card(
+            margin: EdgeInsets.zero,
+            child: Column(
+              children: ListTile.divideTiles(
+                context: context,
+                tiles: [
+                  _IntegrationTile(
+                    title: 'Connectivity',
+                    value: device.connectivity.label,
+                    color: device.connectivity.color(Theme.of(context)),
+                  ),
+                  if (device.lastSeen case final at?)
+                    Clock(
+                      builder: (context, now) =>
+                          _IntegrationTile(title: 'Last communication', value: at.timeAgo(now)),
+                    ),
+                  if (device.property(PropertyKeys.batteryLevel)?.format() case final battery?)
+                    _IntegrationTile(title: 'Battery', value: battery),
+                ],
+              ).toList(),
+            ),
+          ),
+        ),
       ],
     );
   }
 }
 
 class _IntegrationTile extends StatelessWidget {
-  final String title;
+  const _IntegrationTile({required this.title, required this.value, this.color});
 
+  final String title;
   final String value;
-  const _IntegrationTile({required this.title, required this.value});
+  final Color? color;
 
   @override
   Widget build(BuildContext context) => ListTile(
     title: Text(title),
     trailing: ConstrainedBox(
       constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.5),
-      child: Text(value, style: Theme.of(context).textTheme.bodyLarge),
+      child: Text(value, style: Theme.of(context).textTheme.bodyLarge?.copyWith(color: color)),
     ),
   );
 }
