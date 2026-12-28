@@ -19,6 +19,7 @@ use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 
 const SNAPSHOT_EVENT_NAME: &str = "snapshot";
 const PROPERTY_CHANGED_EVENT_NAME: &str = "propertyChanged";
+const DEVICE_SEEN_EVENT_NAME: &str = "deviceSeen";
 const CLAIM_CHANGED_EVENT_NAME: &str = "claimChanged";
 
 pub(super) async fn device_events(
@@ -97,6 +98,7 @@ fn update_event(
         DeviceUpdate::PropertyChanged { device, changed } => {
             property_changed_event(device_service, claim_registry, integrations, &device, changed)
         }
+        DeviceUpdate::DeviceSeen { device_id, last_seen } => device_seen_event(device_id, last_seen),
         DeviceUpdate::SnapshotChanged => snapshot_event(device_service, claim_registry, integrations),
     }
 }
@@ -122,6 +124,10 @@ fn property_changed_event(
     };
 
     Event::default().event(PROPERTY_CHANGED_EVENT_NAME).json_data(view)
+}
+
+fn device_seen_event(device_id: String, last_seen: DateTime<Utc>) -> Result<Event, axum::Error> {
+    Event::default().event(DEVICE_SEEN_EVENT_NAME).json_data(DeviceSeenView { device_id, last_seen })
 }
 
 fn claim_changed_event(change: ClaimChange) -> Result<Event, axum::Error> {
@@ -154,6 +160,13 @@ struct PropertyChangedView {
     property_id: String,
     property: PropertyView,
     last_seen: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DeviceSeenView {
+    device_id: String,
+    last_seen: DateTime<Utc>,
 }
 
 #[derive(Debug, Serialize)]
@@ -400,6 +413,21 @@ mod tests {
 
         assert_eq!(next_event(&mut body).await.1["lastSeen"], "2026-12-07T21:00:00Z");
         assert_eq!(next_event(&mut body).await.1["lastSeen"], "2026-12-07T22:00:00Z");
+    }
+
+    #[tokio::test]
+    async fn device_events_sends_when_a_device_was_seen_without_a_property_change() {
+        let fixture = fixture(vec![lamp(false)]);
+        let mut body = call_device_events(fixture.state).await.into_body();
+        next_event(&mut body).await;
+
+        let last_seen = Utc.with_ymd_and_hms(2026, 12, 7, 21, 0, 0).unwrap();
+        fixture.updates_tx.send(DeviceUpdate::DeviceSeen { device_id: "lamp".to_string(), last_seen }).unwrap();
+
+        assert_eq!(
+            next_event(&mut body).await,
+            ("deviceSeen".to_string(), json!({ "deviceId": "lamp", "lastSeen": "2026-12-07T21:00:00Z" }))
+        );
     }
 
     #[tokio::test]
