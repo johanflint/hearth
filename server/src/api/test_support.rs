@@ -147,7 +147,14 @@ fn build_state(
     let preset_repository = Arc::new(PresetRepository::new(database.clone()));
     let preset_registry = Arc::new(PresetRegistry::new(vec![]));
     let (_, snapshot_rx) = watch::channel(snapshot);
-    let device_service = Arc::new(DeviceService::new(snapshot_rx.clone(), broadcast::channel(1).1));
+    let claim_registry = Arc::new(ClaimRegistry::default());
+    // Without a reader, the event log drops what it receives
+    let device_service = Arc::new(DeviceService::new(
+        snapshot_rx.clone(),
+        broadcast::channel(1).1,
+        Arc::clone(&claim_registry),
+        mpsc::channel(1).0,
+    ));
     let flow_service = Arc::new(FlowService::new(
         Arc::clone(&flow_repository),
         Arc::clone(&flow_registry),
@@ -183,7 +190,7 @@ fn build_state(
         Arc::new(UserRepository::new(database.clone())),
         Arc::new(core_tasks),
         vec![],
-        Arc::new(ClaimRegistry::default()),
+        claim_registry,
         device_service,
         flow_service,
         group_service,

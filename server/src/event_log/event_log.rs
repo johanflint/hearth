@@ -18,6 +18,7 @@ const PRUNE_INTERVAL: Duration = Duration::from_hours(1);
 type DeviceId = String;
 type PropertyId = String;
 type FlowId = String;
+type UserId = String;
 pub type Origins = BTreeMap<DeviceId, BTreeMap<PropertyId, Vec<FlowId>>>;
 
 pub enum EventLogMessage {
@@ -25,6 +26,7 @@ pub enum EventLogMessage {
         id: DispatchId,
         at: DateTime<Utc>,
         origins: Origins,
+        user_id: Option<UserId>,
     },
     PropertyChanged {
         at: DateTime<Utc>,
@@ -103,10 +105,10 @@ async fn receive(
 
 fn write(conn: &mut Connection, message: EventLogMessage) -> Result<Option<i64>, EventLogError> {
     match message {
-        EventLogMessage::Dispatched { id, at, origins } => {
+        EventLogMessage::Dispatched { id, at, origins, user_id } => {
             conn.execute(
-                "INSERT INTO dispatches (id, at, origins) VALUES (?1, ?2, ?3)",
-                params![id.to_string(), at.to_rfc3339(), serde_json::to_string(&origins)?],
+                "INSERT INTO dispatches (id, at, origins, user_id) VALUES (?1, ?2, ?3, ?4)",
+                params![id.to_string(), at.to_rfc3339(), serde_json::to_string(&origins)?, user_id],
             )
             .map_err(DatabaseError::from)?;
             Ok(None)
@@ -188,7 +190,8 @@ pub const MIGRATIONS: &[&str] = &[
     "CREATE TABLE dispatches (
         id TEXT PRIMARY KEY,             -- DispatchId, a UUID v7
         at TEXT NOT NULL,
-        origins TEXT NOT NULL            -- JSON: device → property → flow ids
+        origins TEXT NOT NULL,           -- JSON: device → property → flow ids
+        user_id TEXT                     -- NULL when Hearth dispatched on its own
     );
     CREATE TABLE events (
         id INTEGER PRIMARY KEY AUTOINCREMENT,  -- never reused, so ids stay valid as cursors after pruning
@@ -267,8 +270,11 @@ mod tests {
             .unwrap()
     }
 
+    #[rstest]
+    #[case::by_hearth(None)]
+    #[case::by_a_user(Some("johan-id".to_string()))]
     #[tokio::test]
-    async fn write_inserts_a_dispatch() {
+    async fn write_inserts_a_dispatch(#[case] user_id: Option<String>) {
         let database = Database::open(Path::new(":memory:"), MIGRATIONS).unwrap();
         let id = DispatchId::new();
         let at = DateTime::parse_from_rfc3339("2026-01-02T03:04:05Z").unwrap().to_utc();
@@ -276,12 +282,18 @@ mod tests {
             "device_id".to_string(),
             BTreeMap::from([("on".to_string(), vec!["flow".to_string(), "other_flow".to_string()])]),
         )]);
+        let expected_user_id = user_id.clone();
 
         let row = database
             .call(move |conn| {
-                write(conn, EventLogMessage::Dispatched { id, at, origins })?;
-                conn.query_row("SELECT id, at, origins FROM dispatches", [], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?))
+                write(conn, EventLogMessage::Dispatched { id, at, origins, user_id })?;
+                conn.query_row("SELECT id, at, origins, user_id FROM dispatches", [], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                    ))
                 })
                 .map_err(|e| EventLogError::Database(e.into()))
             })
@@ -293,7 +305,8 @@ mod tests {
             (
                 id.to_string(),
                 "2026-01-02T03:04:05+00:00".to_string(),
-                r#"{"device_id":{"on":["flow","other_flow"]}}"#.to_string()
+                r#"{"device_id":{"on":["flow","other_flow"]}}"#.to_string(),
+                expected_user_id
             )
         );
     }
@@ -640,7 +653,15 @@ mod tests {
         let (deleted, dispatches, events) = database
             .call(move |conn| {
                 for at in ats {
-                    write(conn, EventLogMessage::Dispatched { id: DispatchId::new(), at, origins: Origins::new() })?;
+                    write(
+                        conn,
+                        EventLogMessage::Dispatched {
+                            id: DispatchId::new(),
+                            at,
+                            origins: Origins::new(),
+                            user_id: None,
+                        },
+                    )?;
                     write(
                         conn,
                         EventLogMessage::PropertyChanged {
@@ -683,7 +704,7 @@ mod tests {
     }
 
     fn dispatched(id: DispatchId, at: DateTime<Utc>) -> EventLogMessage {
-        EventLogMessage::Dispatched { id, at, origins: Origins::new() }
+        EventLogMessage::Dispatched { id, at, origins: Origins::new(), user_id: None }
     }
 
     fn select_dispatch_ids(conn: &mut Connection) -> Result<Vec<String>, EventLogError> {

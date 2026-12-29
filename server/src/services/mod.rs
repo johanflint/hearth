@@ -8,7 +8,7 @@ mod preset_service;
 mod zone_service;
 
 pub use attention_service::AttentionService;
-pub use device_service::{DeviceService, RetrieveDeviceError};
+pub use device_service::{ControlDeviceError, DeviceService, RetrieveDeviceError};
 pub use event_log_service::{EventLogService, ListEventsError};
 pub use flow_service::{
     CreateFlowError, CreatedFlow, DeleteFlowError, FlowService, ListFlowsError, RetrieveFlowError, UpdateFlowError,

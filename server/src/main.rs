@@ -41,6 +41,7 @@ mod claim_registry;
 mod cli;
 mod core_tasks;
 mod database;
+mod dispatch;
 mod domain;
 mod event_log;
 mod execute_flows;
@@ -161,7 +162,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let flow_run_environment = FlowRunEnvironment {
         flow_run_reporter: flow_run_reporter.clone(),
         claim_registry: claim_registry.clone(),
-        event_log,
+        event_log: event_log.clone(),
         geo_location: config.geo_location().clone(),
         timezone: config.timezone(),
     };
@@ -215,7 +216,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     info!("✅  Initialized store");
 
     let user_repository = Arc::new(UserRepository::new(database.clone()));
-    let device_service = Arc::new(DeviceService::new(devices_rx_clone, device_updates_rx));
+    let device_service =
+        Arc::new(DeviceService::new(devices_rx_clone, device_updates_rx, claim_registry.clone(), event_log));
     let flow_service = Arc::new(FlowService::new(
         flow_repository,
         flow_registry.clone(),
