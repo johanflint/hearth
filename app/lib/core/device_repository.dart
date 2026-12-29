@@ -47,4 +47,7 @@ class DeviceRepository {
       null => snapshot,
     },
   };
+
+  /// The device itself updates through [watch], once the server sends the claimChanged
+  Future<void> releaseClaim(String deviceId) => _client.releaseClaim(deviceId);
 }

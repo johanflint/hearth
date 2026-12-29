@@ -5,6 +5,8 @@ import 'package:hearth_app/domain/group.dart';
 import 'package:hearth_app/domain/integration.dart';
 import 'package:hearth_app/domain/property_key.dart';
 import 'package:hearth_app/features/devices/connectivity_dot.dart';
+import 'package:hearth_app/features/devices/detail/claim_card.dart';
+import 'package:hearth_app/features/devices/detail/claim_release_cubit.dart';
 import 'package:hearth_app/features/devices/detail/contact_sensor_overview.dart';
 import 'package:hearth_app/features/devices/detail/events_tab.dart';
 import 'package:hearth_app/features/devices/detail/integration_tab.dart';
@@ -166,7 +168,21 @@ class _Overview extends StatelessWidget {
   final Device device;
 
   @override
-  Widget build(BuildContext context) => switch (device.type) {
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: .stretch,
+    children: [
+      if (device.claim case final claim?)
+        BlocProvider(
+          // A new claim gets a fresh cubit, so an earlier `released` doesn't hide it
+          key: ValueKey(claim.claimedAt),
+          create: (context) => ClaimReleaseCubit(context.read(), deviceId: device.id),
+          child: ClaimCard(claim: claim),
+        ),
+      _typeOverview(),
+    ],
+  );
+
+  Widget _typeOverview() => switch (device.type) {
     .light => LightOverview(device: device),
     .motionSensor => MotionSensorOverview(device: device),
     .remote => RemoteOverview(device: device),
