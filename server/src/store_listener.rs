@@ -47,6 +47,11 @@ fn update_claim(claim_registry: &ClaimRegistry, snapshot: &StoreSnapshot, change
         return;
     }
 
+    if device.properties.get(&change.property_id).is_none_or(|property| property.readonly()) {
+        // Unable to control a device with readonly properties
+        return;
+    }
+
     match change.initiated_by {
         InitiatedBy::Hearth(_) => return, // Hearth's writes carry their own claim, it's applied before they are sent
         InitiatedBy::Device => return,    // Nobody changed the device
@@ -67,6 +72,7 @@ mod tests {
     use super::*;
     use crate::domain::Device;
     use crate::domain::DispatchId;
+    use crate::domain::property::{NumberProperty, Property};
     use crate::test_support::DeviceBuilder;
     use std::collections::HashMap;
 
@@ -78,7 +84,19 @@ mod tests {
     }
 
     fn change(device_id: &str, initiated_by: InitiatedBy) -> PropertyChange {
-        PropertyChange { device_id: device_id.to_string(), property_id: "on".to_string(), initiated_by }
+        change_of(device_id, "on", initiated_by)
+    }
+
+    fn change_of(device_id: &str, property_id: &str, initiated_by: InitiatedBy) -> PropertyChange {
+        PropertyChange { device_id: device_id.to_string(), property_id: property_id.to_string(), initiated_by }
+    }
+
+    fn signal_strength() -> Box<dyn Property> {
+        Box::new(
+            NumberProperty::builder("signalStrength".to_string(), PropertyType::SignalStrength, true)
+                .negative_int(Some(-60), None, None)
+                .build(),
+        )
     }
 
     fn claimed_by(claim_registry: &ClaimRegistry, device: &Device) -> Option<ClaimOrigin> {
@@ -149,5 +167,39 @@ mod tests {
 
         let claimable = Device { claimable: true, ..device };
         assert_eq!(claimed_by(&claim_registry, &claimable), None);
+    }
+
+    #[test]
+    fn update_claim_ignores_an_external_change_of_a_readonly_property() {
+        let claim_registry = ClaimRegistry::default();
+        let device = DeviceBuilder::new("lamp")
+            .with_boolean_property("on", true)
+            .with_properties(vec![signal_strength()])
+            .build();
+        update_claim(
+            &claim_registry,
+            &snapshot(device.clone()),
+            &change_of(&device.id, "signalStrength", InitiatedBy::External),
+        );
+
+        assert_eq!(claimed_by(&claim_registry, &device), None);
+    }
+
+    #[test]
+    fn update_claim_keeps_the_claim_of_a_light_that_is_off_when_a_readonly_property_changes() {
+        let claim_registry = ClaimRegistry::default();
+        let device = DeviceBuilder::new("lamp")
+            .with_boolean_property("on", false)
+            .with_properties(vec![signal_strength()])
+            .build();
+        claim_registry.claim(&device, ClaimOrigin::Flows(vec!["flow".to_string()])).unwrap();
+
+        update_claim(
+            &claim_registry,
+            &snapshot(device.clone()),
+            &change_of(&device.id, "signalStrength", InitiatedBy::External),
+        );
+
+        assert_eq!(claimed_by(&claim_registry, &device), Some(ClaimOrigin::Flows(vec!["flow".to_string()])));
     }
 }
