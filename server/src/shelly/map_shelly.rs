@@ -39,6 +39,9 @@ pub fn map_shelly(probed_device: &ProbedDevice, now: DateTime<Utc>) -> Option<De
         Some(name) => name.clone(),
         None => probed_device.info.id.clone(),
     };
+
+    // Only writable properties can be controlled
+    let claimable = properties.values().any(|property| !property.readonly());
     Some(Device {
         id: probed_device.info.id.clone(),
         r#type: device_type,
@@ -47,7 +50,7 @@ pub fn map_shelly(probed_device: &ProbedDevice, now: DateTime<Utc>) -> Option<De
         product_name: probed_device.info.app.clone(),
         software_version: Some(probed_device.info.ver.clone()),
         name,
-        claimable: true,
+        claimable,
         properties,
         last_seen: Some(now),
         external_id: None,
@@ -162,6 +165,13 @@ mod tests {
     }
 
     #[test]
+    fn maps_a_device_with_a_writable_property_as_claimable() {
+        let device = map_shelly(&probed_plus_1(), at()).unwrap();
+
+        assert!(device.claimable);
+    }
+
+    #[test]
     fn maps_the_wifi_to_a_readonly_signal_strength_property_with_wifi_as_external_id() {
         let device = map_shelly(&probed_plus_1(), at()).unwrap();
 
@@ -246,6 +256,13 @@ mod tests {
         assert_eq!(device.r#type, DeviceType::PresenceSensor);
         assert_eq!(device.properties.len(), 3); // 2 zones and connectivity
         assert!(device.get_property::<EnumProperty>("connectivity").is_some());
+    }
+
+    #[test]
+    fn maps_a_device_with_only_readonly_properties_as_not_claimable() {
+        let device = map_shelly(&probed_device(PLUS_1_ID, &[presence_zone_component(200, true)]), at()).unwrap();
+
+        assert!(!device.claimable);
     }
 
     #[test]
