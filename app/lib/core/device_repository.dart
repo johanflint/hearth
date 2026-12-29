@@ -42,5 +42,9 @@ class DeviceRepository {
       final device? => snapshot.withDevice(device.withClaim(claim)),
       null => snapshot,
     },
+    DeviceSeen(:final deviceId, :final lastSeen) => switch (snapshot.devices[deviceId]) {
+      final device? => snapshot.withDevice(device.withLastSeen(lastSeen)),
+      null => snapshot,
+    },
   };
 }

@@ -243,6 +243,33 @@ void main() {
       expect(change.claim, isNull);
     });
 
+    test('parses that a device was seen', () async {
+      final client = clientStreaming(
+        bytes([
+          sse('deviceSeen', {'deviceId': 'light-1', 'lastSeen': '2026-12-07T21:00:00Z'}),
+        ]),
+      );
+
+      final events = await client.deviceEvents().toList();
+
+      final seen = events.single as DeviceSeen;
+      expect(seen.deviceId, 'light-1');
+      expect(seen.lastSeen, DateTime.utc(2026, 12, 7, 21));
+    });
+
+    test('skips a device seen without when', () async {
+      final client = clientStreaming(
+        bytes([
+          sse('deviceSeen', {'deviceId': 'light-1', 'lastSeen': null}),
+          change('a'),
+        ]),
+      );
+
+      final events = await client.deviceEvents().toList();
+
+      expect(events.single, isA<DevicePropertyChanged>());
+    });
+
     test('emits events in the order they arrive', () async {
       final client = clientStreaming(
         bytes([

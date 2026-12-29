@@ -75,6 +75,8 @@ final class HearthClient {
           return _parsePropertyChanged(_decode(data));
         case 'claimChanged':
           return _parseClaimChanged(_decode(data));
+        case 'deviceSeen':
+          return _parseDeviceSeen(_decode(data));
         default:
           // Ignore events a newer server may send
           _log.fine('Ignoring unknown "$name" event');
@@ -126,6 +128,15 @@ final class HearthClient {
       claim: claimFromJson(json['claim']),
     );
     _log.fine('${event.deviceId} ${event.claim == null ? 'was released' : 'was claimed'}');
+    return event;
+  }
+
+  DeviceSeen _parseDeviceSeen(Map<String, Object?> json) {
+    final event = DeviceSeen(
+      deviceId: json['deviceId']! as String,
+      lastSeen: DateTime.parse(json['lastSeen']! as String),
+    );
+    _log.fine('${event.deviceId} was seen at ${event.lastSeen}');
     return event;
   }
 
@@ -251,6 +262,14 @@ final class DeviceClaimChanged extends DeviceEvent {
 
   /// Null when the claim is released.
   final Claim? claim;
+}
+
+/// The device was reached without changing any of its properties.
+final class DeviceSeen extends DeviceEvent {
+  const DeviceSeen({required this.deviceId, required this.lastSeen});
+
+  final String deviceId;
+  final DateTime lastSeen;
 }
 
 class HearthClientException implements Exception {

@@ -37,6 +37,9 @@ String propertyChanged(String deviceId, {required bool value, String? lastSeen})
 String claimChanged(String deviceId, {required bool claimed}) =>
     'event: claimChanged\ndata: ${jsonEncode({'deviceId': deviceId, 'claim': claimed ? externalClaimJson : null})}\n\n';
 
+String deviceSeen(String deviceId, {required String lastSeen}) =>
+    'event: deviceSeen\ndata: ${jsonEncode({'deviceId': deviceId, 'lastSeen': lastSeen})}\n\n';
+
 const externalClaimJson = {
   'origin': {'type': 'external'},
   'claimedAt': '2026-12-07T21:00:00Z',
@@ -180,6 +183,37 @@ void main() {
       final emitted = await devicesOf(repository);
 
       expect(emitted.last['a']!.lastSeen, DateTime.utc(2026, 12, 7, 21));
+    });
+
+    test('updates when the device was last seen without a property change', () async {
+      final repository = repositoryFor(
+        Stream.fromIterable([
+          snapshotOf(['a', 'b']),
+          claimChanged('a', claimed: true),
+          deviceSeen('a', lastSeen: '2026-12-07T21:00:00Z'),
+        ]),
+      );
+
+      final emitted = await devicesOf(repository);
+
+      final [_, before, after] = emitted;
+      expect(after['a']!.lastSeen, DateTime.utc(2026, 12, 7, 21));
+      expect(after['a']!.properties, before['a']!.properties);
+      expect(after['a']!.claim, before['a']!.claim);
+      expect(after['b'], same(before['b']));
+    });
+
+    test('ignores that an unknown device was seen', () async {
+      final repository = repositoryFor(
+        Stream.fromIterable([
+          snapshotOf(['a']),
+          deviceSeen('x', lastSeen: '2026-12-07T21:00:00Z'),
+        ]),
+      );
+
+      final emitted = await devicesOf(repository);
+
+      expect(emitted, hasLength(1));
     });
 
     test('ignores a property change for an unknown device', () async {
