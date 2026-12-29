@@ -223,7 +223,8 @@ mod tests {
     use crate::domain::Number;
     use crate::domain::property::CartesianCoordinate;
     use crate::repositories::{
-        ChangedProperty, EventFilter, EventLogRepository, StoredEvent, StoredEventKind, StoredTrigger,
+        ChangedProperty, EventFilter, EventLogRepository, StoredEvent, StoredEventKind, StoredInitiatedBy,
+        StoredTrigger,
     };
     use crate::store::PropertyChange;
     use pretty_assertions::assert_eq;
@@ -517,7 +518,7 @@ mod tests {
         }
     }
 
-    fn stored_property_change(initiated_by: InitiatedBy) -> StoredEventKind {
+    fn stored_property_change(initiated_by: StoredInitiatedBy) -> StoredEventKind {
         StoredEventKind::PropertyChanged {
             device_id: "device_id".to_string(),
             property_id: "on".to_string(),
@@ -531,6 +532,7 @@ mod tests {
         StoredEventKind::CommandFailed {
             device_id: "device_id".to_string(),
             dispatch_id: dispatch_id(),
+            user_id: None,
             integration: "hue".to_string(),
             reason,
             detail: "detail".to_string(),
@@ -542,17 +544,17 @@ mod tests {
     }
 
     #[rstest]
-    #[case::property_changed_by_hearth(
+    #[case::property_changed_by_hearth_without_its_dispatch(
         property_changed(InitiatedBy::Hearth(dispatch_id())),
-        stored_property_change(InitiatedBy::Hearth(dispatch_id()))
+        stored_property_change(StoredInitiatedBy::Hearth { dispatch_id: dispatch_id(), user_id: None })
     )]
     #[case::property_changed_externally(
         property_changed(InitiatedBy::External),
-        stored_property_change(InitiatedBy::External)
+        stored_property_change(StoredInitiatedBy::External)
     )]
     #[case::property_changed_by_the_device(
         property_changed(InitiatedBy::Device),
-        stored_property_change(InitiatedBy::Device)
+        stored_property_change(StoredInitiatedBy::Device)
     )]
     #[case::command_timed_out(command_failed(FailureReason::Timeout), stored_command_failure(FailureReason::Timeout))]
     #[case::command_unreachable(
@@ -601,6 +603,47 @@ mod tests {
     }
 
     #[rstest]
+    #[case::by_hearth(None)]
+    #[case::by_a_user(Some("johan-id".to_string()))]
+    #[tokio::test]
+    async fn write_stores_the_user_of_the_dispatch_that_the_repository_reads_back(#[case] user_id: Option<String>) {
+        let database = Database::open(Path::new(":memory:"), MIGRATIONS).unwrap();
+        let dispatch = EventLogMessage::Dispatched {
+            id: dispatch_id(),
+            at: at("2026-01-02T03:04:05Z"),
+            origins: Origins::new(),
+            user_id: user_id.clone(),
+        };
+        database
+            .call(move |conn| {
+                write(conn, dispatch)?;
+                write(conn, property_changed(InitiatedBy::Hearth(dispatch_id())))?;
+                write(conn, command_failed(FailureReason::Timeout))
+            })
+            .await
+            .unwrap();
+
+        let events = EventLogRepository::new(database).list_after(0, 10, &EventFilter::default()).await.unwrap();
+
+        let initiated_by = StoredInitiatedBy::Hearth { dispatch_id: dispatch_id(), user_id: user_id.clone() };
+        let command_failure = StoredEventKind::CommandFailed {
+            device_id: "device_id".to_string(),
+            dispatch_id: dispatch_id(),
+            user_id,
+            integration: "hue".to_string(),
+            reason: FailureReason::Timeout,
+            detail: "detail".to_string(),
+        };
+        assert_eq!(
+            events,
+            vec![
+                StoredEvent { id: 1, at: at("2026-01-02T03:04:05Z"), kind: stored_property_change(initiated_by) },
+                StoredEvent { id: 2, at: at("2026-01-02T03:04:05Z"), kind: command_failure },
+            ]
+        );
+    }
+
+    #[rstest]
     #[case::no_value(None)]
     #[case::boolean(Some(PropertyValue::Boolean(true)))]
     #[case::color(Some(PropertyValue::Color(CartesianCoordinate::new(0.3, 0.4))))]
@@ -629,7 +672,7 @@ mod tests {
             property_id: "property_id".to_string(),
             old_value: value.clone(),
             new_value: value,
-            initiated_by: InitiatedBy::Device,
+            initiated_by: StoredInitiatedBy::Device,
         };
         assert_eq!(events, vec![StoredEvent { id: 1, at: at("2026-01-02T03:04:05Z"), kind: expected }]);
     }

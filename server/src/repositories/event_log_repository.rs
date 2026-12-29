@@ -1,6 +1,6 @@
 use crate::database::{Database, DatabaseError};
 use crate::domain::property::PropertyValue;
-use crate::domain::{DispatchId, FailureReason, InitiatedBy};
+use crate::domain::{DispatchId, FailureReason};
 use crate::event_log::StoredValue;
 use chrono::{DateTime, Utc};
 use rusqlite::types::{Type, Value};
@@ -9,8 +9,10 @@ use std::error::Error;
 use std::str::FromStr;
 use thiserror::Error;
 
-const COLUMNS: &str = "id, at, kind, device_id, property_id, old_value, new_value, initiated_by, dispatch_id, \
-                       integration, reason, flow_id, triggered_by, node_id, detail";
+const COLUMNS: &str = "events.id, events.at, kind, device_id, property_id, old_value, new_value, initiated_by, \
+                       dispatch_id, integration, reason, flow_id, triggered_by, node_id, detail, user_id";
+// The user is NULL when Hearth dispatched on its own, or when the dispatch was pruned or never written
+const FROM: &str = "events LEFT JOIN dispatches ON dispatches.id = events.dispatch_id";
 
 /// Reads the event log that `event_log` writes. The id is the cursor: it only grows, unlike `at` which isn't unique.
 #[derive(Debug)]
@@ -32,12 +34,13 @@ impl EventLogRepository {
         filter: &EventFilter,
     ) -> Result<Vec<StoredEvent>, EventLogRepositoryError> {
         let before = before.unwrap_or(i64::MAX);
-        let (conditions, mut values) = conditions("id < ?", before, filter);
+        let (conditions, mut values) = conditions("events.id < ?", before, filter);
         values.push(limit.into());
         self.database
             .call(move |conn| {
-                let mut statement =
-                    conn.prepare(&format!("SELECT {COLUMNS} FROM events WHERE {conditions} ORDER BY id DESC LIMIT ?"))?;
+                let mut statement = conn.prepare(&format!(
+                    "SELECT {COLUMNS} FROM {FROM} WHERE {conditions} ORDER BY events.id DESC LIMIT ?"
+                ))?;
                 let rows = statement.query_map(params_from_iter(values), row_to_stored_event)?;
                 Ok(rows.collect::<Result<Vec<_>, _>>()?)
             })
@@ -52,12 +55,12 @@ impl EventLogRepository {
         limit: u32,
         filter: &EventFilter,
     ) -> Result<Vec<StoredEvent>, EventLogRepositoryError> {
-        let (conditions, mut values) = conditions("id > ?", after, filter);
+        let (conditions, mut values) = conditions("events.id > ?", after, filter);
         values.push(limit.into());
         self.database
             .call(move |conn| {
-                let mut statement =
-                    conn.prepare(&format!("SELECT {COLUMNS} FROM events WHERE {conditions} ORDER BY id LIMIT ?"))?;
+                let mut statement = conn
+                    .prepare(&format!("SELECT {COLUMNS} FROM {FROM} WHERE {conditions} ORDER BY events.id LIMIT ?"))?;
                 let rows = statement.query_map(params_from_iter(values), row_to_stored_event)?;
                 Ok(rows.collect::<Result<Vec<_>, _>>()?)
             })
@@ -102,6 +105,7 @@ fn row_to_stored_event(row: &Row) -> rusqlite::Result<StoredEvent> {
         EventKind::CommandFailed => StoredEventKind::CommandFailed {
             device_id: row.get("device_id")?,
             dispatch_id: dispatch_id(row)?,
+            user_id: row.get("user_id")?,
             integration: row.get("integration")?,
             reason: reason(row)?,
             detail: row.get("detail")?,
@@ -122,12 +126,12 @@ fn property_value(row: &Row, column: &str) -> rusqlite::Result<Option<PropertyVa
     Ok(Some(value.into()))
 }
 
-fn initiated_by(row: &Row) -> rusqlite::Result<InitiatedBy> {
+fn initiated_by(row: &Row) -> rusqlite::Result<StoredInitiatedBy> {
     let initiated_by: String = row.get("initiated_by")?;
     match initiated_by.as_str() {
-        "hearth" => Ok(InitiatedBy::Hearth(dispatch_id(row)?)),
-        "external" => Ok(InitiatedBy::External),
-        "device" => Ok(InitiatedBy::Device),
+        "hearth" => Ok(StoredInitiatedBy::Hearth { dispatch_id: dispatch_id(row)?, user_id: row.get("user_id")? }),
+        "external" => Ok(StoredInitiatedBy::External),
+        "device" => Ok(StoredInitiatedBy::Device),
         other => Err(conversion_failure(row, "initiated_by", UnknownValue(other.to_string()))),
     }
 }
@@ -192,11 +196,12 @@ pub enum StoredEventKind {
         property_id: String,
         old_value: Option<PropertyValue>,
         new_value: Option<PropertyValue>,
-        initiated_by: InitiatedBy,
+        initiated_by: StoredInitiatedBy,
     },
     CommandFailed {
         device_id: String,
         dispatch_id: DispatchId,
+        user_id: Option<String>,
         integration: String,
         reason: FailureReason,
         detail: String,
@@ -206,6 +211,14 @@ pub enum StoredEventKind {
         trigger: StoredTrigger,
         detail: String,
     },
+}
+
+/// Who made the change. Unlike `InitiatedBy`, a dispatch carries the user who sent it.
+#[derive(Debug, PartialEq)]
+pub enum StoredInitiatedBy {
+    Hearth { dispatch_id: DispatchId, user_id: Option<String> },
+    External,
+    Device,
 }
 
 /// What made the failed flow run. Unlike `FlowTrigger`, the change has no `initiated_by` as it isn't stored.

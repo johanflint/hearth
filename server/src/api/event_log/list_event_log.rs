@@ -160,7 +160,19 @@ mod tests {
         json!({
             "id": 1, "at": "2026-12-07T21:00:00Z", "type": "propertyChanged", "deviceId": "lamp", "propertyId": "on",
             "oldValue": { "kind": "boolean", "value": false }, "newValue": { "kind": "boolean", "value": true },
-            "initiatedBy": { "type": "hearth", "dispatchId": "01939e6a-0000-7000-8000-000000000000" }
+            "initiatedBy": { "type": "hearth", "dispatchId": "01939e6a-0000-7000-8000-000000000000", "userId": null }
+        })
+    )]
+    #[case::property_changed_by_a_user(
+        r#"INSERT INTO dispatches (id, at, origins, user_id)
+           VALUES ('01939e6a-0000-7000-8000-000000000000', '2026-12-07T21:00:00+00:00', '{}', 'johan-id');
+           INSERT INTO events (id, at, kind, device_id, property_id, new_value, initiated_by, dispatch_id)
+           VALUES (1, '2026-12-07T21:00:00+00:00', 'property_changed', 'lamp', 'on',
+                   '{"kind":"boolean","value":true}', 'hearth', '01939e6a-0000-7000-8000-000000000000');"#,
+        json!({
+            "id": 1, "at": "2026-12-07T21:00:00Z", "type": "propertyChanged", "deviceId": "lamp", "propertyId": "on",
+            "oldValue": null, "newValue": { "kind": "boolean", "value": true },
+            "initiatedBy": { "type": "hearth", "dispatchId": "01939e6a-0000-7000-8000-000000000000", "userId": "johan-id" }
         })
     )]
     #[case::property_changed_externally(
@@ -189,8 +201,20 @@ mod tests {
                  '01939e6a-0000-7000-8000-000000000000', 'hue', 'timeout', 'no answer');",
         json!({
             "id": 1, "at": "2026-12-07T21:00:00Z", "type": "commandFailed",
-            "deviceId": "lamp", "dispatchId": "01939e6a-0000-7000-8000-000000000000", "integration": "hue",
-            "reason": "timeout", "detail": "no answer"
+            "deviceId": "lamp", "dispatchId": "01939e6a-0000-7000-8000-000000000000", "userId": null,
+            "integration": "hue", "reason": "timeout", "detail": "no answer"
+        })
+    )]
+    #[case::command_failed_for_a_user(
+        "INSERT INTO dispatches (id, at, origins, user_id)
+         VALUES ('01939e6a-0000-7000-8000-000000000000', '2026-12-07T21:00:00+00:00', '{}', 'johan-id');
+         INSERT INTO events (id, at, kind, device_id, initiated_by, dispatch_id, integration, reason, detail)
+         VALUES (1, '2026-12-07T21:00:00+00:00', 'command_failed', 'lamp', 'hearth',
+                 '01939e6a-0000-7000-8000-000000000000', 'hue', 'timeout', 'no answer');",
+        json!({
+            "id": 1, "at": "2026-12-07T21:00:00Z", "type": "commandFailed",
+            "deviceId": "lamp", "dispatchId": "01939e6a-0000-7000-8000-000000000000", "userId": "johan-id",
+            "integration": "hue", "reason": "timeout", "detail": "no answer"
         })
     )]
     #[case::flow_failed_on_its_schedule(
