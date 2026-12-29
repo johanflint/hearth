@@ -62,6 +62,22 @@ final class HearthClient {
     return groups;
   }
 
+  Future<void> releaseClaim(String deviceId) => _releaseClaim(deviceId).timeout(requestTimeout);
+
+  Future<void> _releaseClaim(String deviceId) async {
+    final request = http.Request(
+      'DELETE',
+      baseUrl.resolve('/api/devices/${Uri.encodeComponent(deviceId)}/claim'),
+    )..headers.addAll(_headers);
+    _log.info('Releasing the claim of $deviceId...');
+
+    final response = await _client.send(request);
+    final body = await response.stream.bytesToString();
+    if (response.statusCode != 204) {
+      throw HearthClientException(response.statusCode, response.reasonPhrase, body);
+    }
+  }
+
   Stream<DeviceEvent> deviceEvents() =>
       _serverSentEvents(baseUrl.resolve('/api/devices/events'))
           .expand((event) => [?_parseEvent(event.name, event.data)]);

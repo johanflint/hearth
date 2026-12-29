@@ -660,6 +660,55 @@ void main() {
     });
   });
 
+  group('HearthClient.releaseClaim', () {
+    test('deletes the claim of the device with the bearer token', () async {
+      late http.BaseRequest sent;
+      final client = clientFor((request) async {
+        sent = request;
+        return http.StreamedResponse(const Stream.empty(), 204);
+      });
+
+      await client.releaseClaim('light 1');
+
+      expect(sent.method, 'DELETE');
+      expect(sent.url, Uri.parse('http://hearth.local:8080/api/devices/light%201/claim'));
+      expect(sent.headers['Authorization'], 'Bearer secret');
+    });
+
+    test('throws a HearthClientException for a non-204 response', () async {
+      final client = clientFor(
+        (_) async => http.StreamedResponse(
+          Stream.value(utf8.encode('missing permission')),
+          403,
+          reasonPhrase: 'Forbidden',
+        ),
+      );
+
+      await expectLater(
+        client.releaseClaim('light-1'),
+        throwsA(
+          isA<HearthClientException>()
+              .having((e) => e.statusCode, 'statusCode', 403)
+              .having((e) => e.reasonPhrase, 'reasonPhrase', 'Forbidden')
+              .having((e) => e.body, 'body', 'missing permission'),
+        ),
+      );
+    });
+
+    test('times out when the response stalls', () async {
+      final client = HearthClient(
+        baseUrl: baseUrl,
+        token: 'secret',
+        requestTimeout: const Duration(milliseconds: 10),
+        client: MockClient.streaming(
+          (_, _) async => http.StreamedResponse(Stream<List<int>>.multi((_) {}), 204),
+        ),
+      );
+
+      await expectLater(client.releaseClaim('light-1'), throwsA(isA<TimeoutException>()));
+    });
+  });
+
   group('HearthClient.eventLog', () {
     test("requests the device's newest events as JSON with the bearer token", () async {
       late http.BaseRequest sent;
