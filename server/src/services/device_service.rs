@@ -8,6 +8,7 @@ use crate::flow_engine::property_command::ResolvedPropertyCommand;
 use crate::store::{DeviceUpdate, GatewayMap, StoreSnapshot};
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 use thiserror::Error;
 use tokio::sync::{broadcast, watch};
 
@@ -55,6 +56,7 @@ impl DeviceService {
         user: &User,
         id: &str,
         properties: HashMap<PropertyId, Value>,
+        transition: Option<Duration>,
     ) -> Result<(), ControlDeviceError> {
         let device = self.snapshot_rx.borrow().devices.get(id).cloned().ok_or(ControlDeviceError::NotFound)?;
         if properties.is_empty() {
@@ -71,10 +73,8 @@ impl DeviceService {
         self.claim_registry.claim(&device, ClaimOrigin::External).map_err(|_| ControlDeviceError::NotClaimable)?;
 
         let origins = Origins::from([(device.id.clone(), properties.keys().map(|id| (id.clone(), vec![])).collect())]);
-        let properties = properties
-            .into_iter()
-            .map(|(id, value)| (id, ResolvedPropertyCommand { value, transition: None }))
-            .collect();
+        let properties =
+            properties.into_iter().map(|(id, value)| (id, ResolvedPropertyCommand { value, transition })).collect();
         let command = Command::ControlDevice { device, property: Arc::new(properties) };
         dispatch(&controller, command, origins, Some(user.id.clone()), &self.event_log)
             .await
@@ -333,6 +333,7 @@ mod tests {
     const STUB_CONTROLLER_ID: &str = "device_service_stub";
     const FAILING_CONTROLLER_ID: &str = "device_service_failing";
     const RECORDING_CONTROLLER_ID: &str = "device_service_recording";
+    const TRANSITION_RECORDING_CONTROLLER_ID: &str = "device_service_transition_recording";
 
     /// A service with the device in the store, plus the claims and event log behind it to inspect them
     struct ControlFixture {
@@ -371,7 +372,7 @@ mod tests {
         controller_registry::register_controller(RECORDING_CONTROLLER_ID, controller.clone());
         let fixture = control_fixture(lamp(Some(RECORDING_CONTROLLER_ID)));
 
-        fixture.service.control_device(&user(), "lamp", turn_on()).await.unwrap();
+        fixture.service.control_device(&user(), "lamp", turn_on(), None).await.unwrap();
 
         let commands = controller.commands.lock().unwrap();
         let [Command::ControlDevice { device, property }] = commands.as_slice() else {
@@ -388,10 +389,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn control_device_sends_the_transition_with_the_properties() {
+        let controller = Arc::new(RecordingController::default());
+        controller_registry::register_controller(TRANSITION_RECORDING_CONTROLLER_ID, controller.clone());
+        let fixture = control_fixture(lamp(Some(TRANSITION_RECORDING_CONTROLLER_ID)));
+        let transition = Some(Duration::from_secs(2));
+
+        fixture.service.control_device(&user(), "lamp", turn_on(), transition).await.unwrap();
+
+        let commands = controller.commands.lock().unwrap();
+        let [Command::ControlDevice { property, .. }] = commands.as_slice() else {
+            panic!("expected one device command")
+        };
+        assert_eq!(
+            **property,
+            HashMap::from([("on".to_string(), ResolvedPropertyCommand { value: Value::Boolean(true), transition })])
+        );
+    }
+
+    #[tokio::test]
     async fn control_device_claims_the_device_like_a_physical_switch() {
         let fixture = control_fixture(lamp(Some(STUB_CONTROLLER_ID)));
 
-        fixture.service.control_device(&user(), "lamp", turn_on()).await.unwrap();
+        fixture.service.control_device(&user(), "lamp", turn_on(), None).await.unwrap();
 
         assert_eq!(fixture.claim_registry.claimed_by("lamp").map(|claim| claim.origin), Some(ClaimOrigin::External));
     }
@@ -402,7 +422,7 @@ mod tests {
         let flows = ClaimOrigin::Flows(vec!["flow".to_string()]);
         fixture.claim_registry.claim(&lamp(Some(STUB_CONTROLLER_ID)), flows).unwrap();
 
-        fixture.service.control_device(&user(), "lamp", turn_on()).await.unwrap();
+        fixture.service.control_device(&user(), "lamp", turn_on(), None).await.unwrap();
 
         assert_eq!(fixture.claim_registry.claimed_by("lamp").map(|claim| claim.origin), Some(ClaimOrigin::External));
     }
@@ -411,7 +431,7 @@ mod tests {
     async fn control_device_sends_the_dispatch_by_the_user_to_the_event_log() {
         let mut fixture = control_fixture(lamp(Some(STUB_CONTROLLER_ID)));
 
-        fixture.service.control_device(&user(), "lamp", turn_on()).await.unwrap();
+        fixture.service.control_device(&user(), "lamp", turn_on(), None).await.unwrap();
 
         let Ok(EventLogMessage::Dispatched { origins, user_id, .. }) = fixture.event_log_rx.try_recv() else {
             panic!("expected a dispatch")
@@ -425,7 +445,7 @@ mod tests {
     async fn control_device_returns_the_failures_of_the_controller() {
         let fixture = control_fixture(lamp(Some(FAILING_CONTROLLER_ID)));
 
-        let result = fixture.service.control_device(&user(), "lamp", turn_on()).await;
+        let result = fixture.service.control_device(&user(), "lamp", turn_on(), None).await;
 
         let Err(ControlDeviceError::Failed(failures)) = result else { panic!("expected the command to fail") };
         let failures: Vec<_> = failures.iter().map(|failure| (failure.device_id.as_str(), failure.reason)).collect();
@@ -436,7 +456,7 @@ mod tests {
     async fn control_device_neither_claims_nor_dispatches_without_properties() {
         let mut fixture = control_fixture(lamp(Some(STUB_CONTROLLER_ID)));
 
-        let result = fixture.service.control_device(&user(), "lamp", HashMap::new()).await;
+        let result = fixture.service.control_device(&user(), "lamp", HashMap::new(), None).await;
 
         assert!(result.is_ok());
         assert_eq!(fixture.claim_registry.claimed_by("lamp"), None);
@@ -447,7 +467,7 @@ mod tests {
     async fn control_device_returns_not_found_for_an_unknown_device_without_properties() {
         let fixture = control_fixture(lamp(Some(STUB_CONTROLLER_ID)));
 
-        let result = fixture.service.control_device(&user(), "unknown", HashMap::new()).await;
+        let result = fixture.service.control_device(&user(), "unknown", HashMap::new(), None).await;
 
         assert!(matches!(result, Err(ControlDeviceError::NotFound)));
     }
@@ -456,7 +476,7 @@ mod tests {
     async fn control_device_returns_not_found_for_an_unknown_device() {
         let fixture = control_fixture(lamp(Some(STUB_CONTROLLER_ID)));
 
-        let result = fixture.service.control_device(&user(), "unknown", turn_on()).await;
+        let result = fixture.service.control_device(&user(), "unknown", turn_on(), None).await;
 
         assert!(matches!(result, Err(ControlDeviceError::NotFound)));
     }
@@ -466,7 +486,7 @@ mod tests {
         let fixture = control_fixture(lamp(Some(STUB_CONTROLLER_ID)));
         let properties = HashMap::from([("brightness".to_string(), Value::Number(Number::PositiveInt(50)))]);
 
-        let result = fixture.service.control_device(&user(), "lamp", properties).await;
+        let result = fixture.service.control_device(&user(), "lamp", properties, None).await;
 
         assert!(matches!(result, Err(ControlDeviceError::UnknownProperty(id)) if id == "brightness"));
     }
@@ -476,7 +496,7 @@ mod tests {
         let fixture = control_fixture(lamp(Some(STUB_CONTROLLER_ID)));
         let properties = HashMap::from([("reachable".to_string(), Value::Boolean(false))]);
 
-        let result = fixture.service.control_device(&user(), "lamp", properties).await;
+        let result = fixture.service.control_device(&user(), "lamp", properties, None).await;
 
         assert!(matches!(result, Err(ControlDeviceError::ReadonlyProperty(id)) if id == "reachable"));
     }
@@ -486,7 +506,7 @@ mod tests {
         let fixture = control_fixture(lamp(Some(STUB_CONTROLLER_ID)));
         let properties = HashMap::from([("on".to_string(), Value::Number(Number::PositiveInt(1)))]);
 
-        let result = fixture.service.control_device(&user(), "lamp", properties).await;
+        let result = fixture.service.control_device(&user(), "lamp", properties, None).await;
 
         assert!(matches!(
             result,
@@ -501,7 +521,7 @@ mod tests {
         let properties =
             HashMap::from([("on".to_string(), Value::Boolean(true)), ("reachable".to_string(), Value::Boolean(false))]);
 
-        let result = fixture.service.control_device(&user(), "lamp", properties).await;
+        let result = fixture.service.control_device(&user(), "lamp", properties, None).await;
 
         assert!(matches!(result, Err(ControlDeviceError::ReadonlyProperty(_))));
         assert_eq!(fixture.claim_registry.claimed_by("lamp"), None);
@@ -512,7 +532,7 @@ mod tests {
     async fn control_device_does_not_dispatch_to_a_device_that_is_not_claimable() {
         let mut fixture = control_fixture(Device { claimable: false, ..lamp(Some(STUB_CONTROLLER_ID)) });
 
-        let result = fixture.service.control_device(&user(), "lamp", turn_on()).await;
+        let result = fixture.service.control_device(&user(), "lamp", turn_on(), None).await;
 
         assert!(matches!(result, Err(ControlDeviceError::NotClaimable)));
         assert!(fixture.event_log_rx.try_recv().is_err());
@@ -527,7 +547,7 @@ mod tests {
     ) {
         let fixture = control_fixture(lamp(controller_id));
 
-        let result = fixture.service.control_device(&user(), "lamp", turn_on()).await;
+        let result = fixture.service.control_device(&user(), "lamp", turn_on(), None).await;
 
         assert!(matches!(result, Err(ControlDeviceError::MissingIntegration)));
         assert_eq!(fixture.claim_registry.claimed_by("lamp"), None);

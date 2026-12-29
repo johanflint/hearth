@@ -8,6 +8,7 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use serde::Deserialize;
 use std::collections::HashMap;
+use std::time::Duration;
 use tracing::info;
 
 pub(super) async fn control_device(
@@ -17,7 +18,11 @@ pub(super) async fn control_device(
     Json(request): Json<ControlDeviceRequest>,
 ) -> Result<Response, Response> {
     info!(device_id = id, user_id = user.id, "📥 Received request to control device '{id}': {:?}", request.properties);
-    state.device_service.control_device(&user, &id, request.properties).await.map_err(control_error_response)?;
+    state
+        .device_service
+        .control_device(&user, &id, request.properties, request.transition)
+        .await
+        .map_err(control_error_response)?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -53,6 +58,8 @@ fn control_error_response(err: ControlDeviceError) -> Response {
 #[serde(rename_all = "camelCase")]
 pub(super) struct ControlDeviceRequest {
     properties: HashMap<String, Value>,
+    #[serde(default, with = "humantime_serde")]
+    transition: Option<Duration>,
 }
 
 #[cfg(test)]
@@ -69,6 +76,7 @@ mod tests {
     use axum::body::Body;
     use axum::http::{Request, header};
     use http_body_util::BodyExt;
+    use rstest::rstest;
     use serde_json::json;
     use std::sync::Arc;
     use tower::ServiceExt;
@@ -133,6 +141,30 @@ mod tests {
         .await;
 
         assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    }
+
+    #[rstest]
+    #[case::without_a_transition(json!({ "properties": {} }), None)]
+    #[case::with_a_transition(json!({ "properties": {}, "transition": "1m 30s" }), Some(Duration::from_secs(90)))]
+    fn control_device_request_reads_the_transition_as_a_duration(
+        #[case] body: serde_json::Value,
+        #[case] expected: Option<Duration>,
+    ) {
+        let request: ControlDeviceRequest = serde_json::from_value(body).unwrap();
+
+        assert_eq!(request.transition, expected);
+    }
+
+    #[tokio::test]
+    async fn control_device_returns_unprocessable_entity_without_claiming_for_an_invalid_transition() {
+        let state = state_with_devices(vec![lamp(Some(STUB_CONTROLLER_ID))]);
+        let claim_registry = Arc::clone(&state.claim_registry);
+
+        let response =
+            call_control_device(state, "lamp", json!({ "properties": { "on": true }, "transition": "soon" })).await;
+
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(claim_registry.claimed_by("lamp"), None);
     }
 
     #[tokio::test]
