@@ -338,7 +338,7 @@ mod tests {
     fn light_initiated_by_recognizes_an_echo_of_a_hearth_write() {
         let dispatch_id = DispatchId::new();
         let pending_writes = PendingWrites::default();
-        let request = LightRequest::new(None, None, None, Some(CartesianCoordinate::new(0.5, 0.4)), None);
+        let request = LightRequest::new(None, None, None, Some(CartesianCoordinate::new(0.5, 0.4)), None, None, None);
         pending_writes.record(dispatch_id, LIGHT_ID, &request, Instant::now());
 
         assert_eq!(

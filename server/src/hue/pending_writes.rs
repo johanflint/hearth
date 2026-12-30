@@ -116,7 +116,7 @@ mod tests {
     const LIGHT_ID: &str = "light_id";
 
     fn request(on: Option<bool>, brightness: Option<f64>, mirek: Option<u64>) -> LightRequest {
-        LightRequest::new(on.map(|on| On { on }), brightness, mirek, None, None)
+        LightRequest::new(on.map(|on| On { on }), brightness, mirek, None, None, None, None)
     }
 
     fn change(data: serde_json::Value) -> LightChanged {
