@@ -1,8 +1,8 @@
 use crate::api::color_view::CartesianCoordinateView;
 use crate::api::number_view::NumberView;
+use crate::domain::FailureReason;
 use crate::domain::property::PropertyValue;
-use crate::domain::{FailureReason, InitiatedBy};
-use crate::repositories::{ChangedProperty, StoredEvent, StoredEventKind, StoredTrigger};
+use crate::repositories::{ChangedProperty, StoredEvent, StoredEventKind, StoredInitiatedBy, StoredTrigger};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 
@@ -27,6 +27,7 @@ enum EventView {
     CommandFailed {
         device_id: String,
         dispatch_id: String,
+        user_id: Option<String>,
         integration: String,
         reason: ReasonView,
         detail: String,
@@ -51,7 +52,7 @@ enum EventValueView {
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 enum InitiatedByView {
-    Hearth { dispatch_id: String },
+    Hearth { dispatch_id: String, user_id: Option<String> },
     External,
     Device,
 }
@@ -98,10 +99,11 @@ impl From<StoredEventKind> for EventView {
                     initiated_by: initiated_by.into(),
                 }
             }
-            StoredEventKind::CommandFailed { device_id, dispatch_id, integration, reason, detail } => {
+            StoredEventKind::CommandFailed { device_id, dispatch_id, user_id, integration, reason, detail } => {
                 EventView::CommandFailed {
                     device_id,
                     dispatch_id: dispatch_id.to_string(),
+                    user_id,
                     integration,
                     reason: reason.into(),
                     detail,
@@ -126,12 +128,14 @@ impl From<PropertyValue> for EventValueView {
     }
 }
 
-impl From<InitiatedBy> for InitiatedByView {
-    fn from(initiated_by: InitiatedBy) -> Self {
+impl From<StoredInitiatedBy> for InitiatedByView {
+    fn from(initiated_by: StoredInitiatedBy) -> Self {
         match initiated_by {
-            InitiatedBy::Hearth(dispatch_id) => InitiatedByView::Hearth { dispatch_id: dispatch_id.to_string() },
-            InitiatedBy::External => InitiatedByView::External,
-            InitiatedBy::Device => InitiatedByView::Device,
+            StoredInitiatedBy::Hearth { dispatch_id, user_id } => {
+                InitiatedByView::Hearth { dispatch_id: dispatch_id.to_string(), user_id }
+            }
+            StoredInitiatedBy::External => InitiatedByView::External,
+            StoredInitiatedBy::Device => InitiatedByView::Device,
         }
     }
 }

@@ -18,6 +18,7 @@ const PRUNE_INTERVAL: Duration = Duration::from_hours(1);
 type DeviceId = String;
 type PropertyId = String;
 type FlowId = String;
+type UserId = String;
 pub type Origins = BTreeMap<DeviceId, BTreeMap<PropertyId, Vec<FlowId>>>;
 
 pub enum EventLogMessage {
@@ -25,6 +26,7 @@ pub enum EventLogMessage {
         id: DispatchId,
         at: DateTime<Utc>,
         origins: Origins,
+        user_id: Option<UserId>,
     },
     PropertyChanged {
         at: DateTime<Utc>,
@@ -103,10 +105,10 @@ async fn receive(
 
 fn write(conn: &mut Connection, message: EventLogMessage) -> Result<Option<i64>, EventLogError> {
     match message {
-        EventLogMessage::Dispatched { id, at, origins } => {
+        EventLogMessage::Dispatched { id, at, origins, user_id } => {
             conn.execute(
-                "INSERT INTO dispatches (id, at, origins) VALUES (?1, ?2, ?3)",
-                params![id.to_string(), at.to_rfc3339(), serde_json::to_string(&origins)?],
+                "INSERT INTO dispatches (id, at, origins, user_id) VALUES (?1, ?2, ?3, ?4)",
+                params![id.to_string(), at.to_rfc3339(), serde_json::to_string(&origins)?, user_id],
             )
             .map_err(DatabaseError::from)?;
             Ok(None)
@@ -188,7 +190,8 @@ pub const MIGRATIONS: &[&str] = &[
     "CREATE TABLE dispatches (
         id TEXT PRIMARY KEY,             -- DispatchId, a UUID v7
         at TEXT NOT NULL,
-        origins TEXT NOT NULL            -- JSON: device → property → flow ids
+        origins TEXT NOT NULL,           -- JSON: device → property → flow ids
+        user_id TEXT                     -- NULL when Hearth dispatched on its own
     );
     CREATE TABLE events (
         id INTEGER PRIMARY KEY AUTOINCREMENT,  -- never reused, so ids stay valid as cursors after pruning
@@ -220,7 +223,8 @@ mod tests {
     use crate::domain::Number;
     use crate::domain::property::CartesianCoordinate;
     use crate::repositories::{
-        ChangedProperty, EventFilter, EventLogRepository, StoredEvent, StoredEventKind, StoredTrigger,
+        ChangedProperty, EventFilter, EventLogRepository, StoredEvent, StoredEventKind, StoredInitiatedBy,
+        StoredTrigger,
     };
     use crate::store::PropertyChange;
     use pretty_assertions::assert_eq;
@@ -267,8 +271,11 @@ mod tests {
             .unwrap()
     }
 
+    #[rstest]
+    #[case::by_hearth(None)]
+    #[case::by_a_user(Some("johan-id".to_string()))]
     #[tokio::test]
-    async fn write_inserts_a_dispatch() {
+    async fn write_inserts_a_dispatch(#[case] user_id: Option<String>) {
         let database = Database::open(Path::new(":memory:"), MIGRATIONS).unwrap();
         let id = DispatchId::new();
         let at = DateTime::parse_from_rfc3339("2026-01-02T03:04:05Z").unwrap().to_utc();
@@ -276,12 +283,18 @@ mod tests {
             "device_id".to_string(),
             BTreeMap::from([("on".to_string(), vec!["flow".to_string(), "other_flow".to_string()])]),
         )]);
+        let expected_user_id = user_id.clone();
 
         let row = database
             .call(move |conn| {
-                write(conn, EventLogMessage::Dispatched { id, at, origins })?;
-                conn.query_row("SELECT id, at, origins FROM dispatches", [], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?))
+                write(conn, EventLogMessage::Dispatched { id, at, origins, user_id })?;
+                conn.query_row("SELECT id, at, origins, user_id FROM dispatches", [], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                    ))
                 })
                 .map_err(|e| EventLogError::Database(e.into()))
             })
@@ -293,7 +306,8 @@ mod tests {
             (
                 id.to_string(),
                 "2026-01-02T03:04:05+00:00".to_string(),
-                r#"{"device_id":{"on":["flow","other_flow"]}}"#.to_string()
+                r#"{"device_id":{"on":["flow","other_flow"]}}"#.to_string(),
+                expected_user_id
             )
         );
     }
@@ -504,7 +518,7 @@ mod tests {
         }
     }
 
-    fn stored_property_change(initiated_by: InitiatedBy) -> StoredEventKind {
+    fn stored_property_change(initiated_by: StoredInitiatedBy) -> StoredEventKind {
         StoredEventKind::PropertyChanged {
             device_id: "device_id".to_string(),
             property_id: "on".to_string(),
@@ -518,6 +532,7 @@ mod tests {
         StoredEventKind::CommandFailed {
             device_id: "device_id".to_string(),
             dispatch_id: dispatch_id(),
+            user_id: None,
             integration: "hue".to_string(),
             reason,
             detail: "detail".to_string(),
@@ -529,17 +544,17 @@ mod tests {
     }
 
     #[rstest]
-    #[case::property_changed_by_hearth(
+    #[case::property_changed_by_hearth_without_its_dispatch(
         property_changed(InitiatedBy::Hearth(dispatch_id())),
-        stored_property_change(InitiatedBy::Hearth(dispatch_id()))
+        stored_property_change(StoredInitiatedBy::Hearth { dispatch_id: dispatch_id(), user_id: None })
     )]
     #[case::property_changed_externally(
         property_changed(InitiatedBy::External),
-        stored_property_change(InitiatedBy::External)
+        stored_property_change(StoredInitiatedBy::External)
     )]
     #[case::property_changed_by_the_device(
         property_changed(InitiatedBy::Device),
-        stored_property_change(InitiatedBy::Device)
+        stored_property_change(StoredInitiatedBy::Device)
     )]
     #[case::command_timed_out(command_failed(FailureReason::Timeout), stored_command_failure(FailureReason::Timeout))]
     #[case::command_unreachable(
@@ -588,6 +603,47 @@ mod tests {
     }
 
     #[rstest]
+    #[case::by_hearth(None)]
+    #[case::by_a_user(Some("johan-id".to_string()))]
+    #[tokio::test]
+    async fn write_stores_the_user_of_the_dispatch_that_the_repository_reads_back(#[case] user_id: Option<String>) {
+        let database = Database::open(Path::new(":memory:"), MIGRATIONS).unwrap();
+        let dispatch = EventLogMessage::Dispatched {
+            id: dispatch_id(),
+            at: at("2026-01-02T03:04:05Z"),
+            origins: Origins::new(),
+            user_id: user_id.clone(),
+        };
+        database
+            .call(move |conn| {
+                write(conn, dispatch)?;
+                write(conn, property_changed(InitiatedBy::Hearth(dispatch_id())))?;
+                write(conn, command_failed(FailureReason::Timeout))
+            })
+            .await
+            .unwrap();
+
+        let events = EventLogRepository::new(database).list_after(0, 10, &EventFilter::default()).await.unwrap();
+
+        let initiated_by = StoredInitiatedBy::Hearth { dispatch_id: dispatch_id(), user_id: user_id.clone() };
+        let command_failure = StoredEventKind::CommandFailed {
+            device_id: "device_id".to_string(),
+            dispatch_id: dispatch_id(),
+            user_id,
+            integration: "hue".to_string(),
+            reason: FailureReason::Timeout,
+            detail: "detail".to_string(),
+        };
+        assert_eq!(
+            events,
+            vec![
+                StoredEvent { id: 1, at: at("2026-01-02T03:04:05Z"), kind: stored_property_change(initiated_by) },
+                StoredEvent { id: 2, at: at("2026-01-02T03:04:05Z"), kind: command_failure },
+            ]
+        );
+    }
+
+    #[rstest]
     #[case::no_value(None)]
     #[case::boolean(Some(PropertyValue::Boolean(true)))]
     #[case::color(Some(PropertyValue::Color(CartesianCoordinate::new(0.3, 0.4))))]
@@ -616,7 +672,7 @@ mod tests {
             property_id: "property_id".to_string(),
             old_value: value.clone(),
             new_value: value,
-            initiated_by: InitiatedBy::Device,
+            initiated_by: StoredInitiatedBy::Device,
         };
         assert_eq!(events, vec![StoredEvent { id: 1, at: at("2026-01-02T03:04:05Z"), kind: expected }]);
     }
@@ -640,7 +696,15 @@ mod tests {
         let (deleted, dispatches, events) = database
             .call(move |conn| {
                 for at in ats {
-                    write(conn, EventLogMessage::Dispatched { id: DispatchId::new(), at, origins: Origins::new() })?;
+                    write(
+                        conn,
+                        EventLogMessage::Dispatched {
+                            id: DispatchId::new(),
+                            at,
+                            origins: Origins::new(),
+                            user_id: None,
+                        },
+                    )?;
                     write(
                         conn,
                         EventLogMessage::PropertyChanged {
@@ -683,7 +747,7 @@ mod tests {
     }
 
     fn dispatched(id: DispatchId, at: DateTime<Utc>) -> EventLogMessage {
-        EventLogMessage::Dispatched { id, at, origins: Origins::new() }
+        EventLogMessage::Dispatched { id, at, origins: Origins::new(), user_id: None }
     }
 
     fn select_dispatch_ids(conn: &mut Connection) -> Result<Vec<String>, EventLogError> {

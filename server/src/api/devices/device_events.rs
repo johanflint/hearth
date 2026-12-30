@@ -195,7 +195,7 @@ mod tests {
     use std::collections::HashMap;
     use std::sync::Arc;
     use std::time::Duration;
-    use tokio::sync::{broadcast, watch};
+    use tokio::sync::{broadcast, mpsc, watch};
     use tokio::time::{Instant, timeout};
     use tower::ServiceExt;
 
@@ -214,7 +214,12 @@ mod tests {
         let (snapshot_tx, snapshot_rx) = watch::channel(snapshot.clone());
         let (updates_tx, updates_rx) = broadcast::channel(capacity);
         let mut state = create_state_with_snapshot(snapshot);
-        state.device_service = Arc::new(DeviceService::new(snapshot_rx, updates_rx));
+        state.device_service = Arc::new(DeviceService::new(
+            snapshot_rx,
+            updates_rx,
+            Arc::clone(&state.claim_registry),
+            mpsc::channel(1).0,
+        ));
         Fixture { state, snapshot_tx, updates_tx }
     }
 

@@ -8,7 +8,7 @@ mod zone_repository;
 
 pub use event_log_repository::{
     ChangedProperty, EventFilter, EventKind, EventLogRepository, EventLogRepositoryError, StoredEvent, StoredEventKind,
-    StoredTrigger,
+    StoredInitiatedBy, StoredTrigger,
 };
 pub use flow_repository::{
     FlowDeleteError, FlowInsertError, FlowRepository, FlowRepositoryError, FlowUpdateError, StoredFlow,

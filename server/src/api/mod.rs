@@ -123,6 +123,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn controlling_a_device_needs_the_write_devices_permission() {
+        let uri = "/api/devices/lamp";
+
+        // Unsupported media type instead of forbidden, as the request passed the permission check without a body
+        assert_eq!(
+            send(Method::PATCH, uri, Some(&[Permission::WriteDevices])).await,
+            StatusCode::UNSUPPORTED_MEDIA_TYPE
+        );
+        assert_eq!(send(Method::PATCH, uri, Some(&[Permission::ReadDevices])).await, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
     async fn an_unknown_route_is_not_found() {
         assert_eq!(get("/api/nothing", None).await, StatusCode::NOT_FOUND);
     }

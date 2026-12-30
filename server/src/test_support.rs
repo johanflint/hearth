@@ -1,10 +1,11 @@
 use crate::domain::property::{BooleanProperty, CartesianCoordinate, ColorProperty, Gamut, Property, PropertyType};
-use crate::domain::{Device, DeviceType, Value};
+use crate::domain::{Device, DeviceType, User, Value};
 use crate::flow_engine::Expression::{self, Literal};
 use crate::flow_engine::flow::{ActionFlowNode, Flow, FlowLink, FlowNode, FlowNodeKind};
 use crate::flow_engine::property_command::{PropertyCommand, ResolvedPropertyCommand};
 use crate::flow_engine::{ControlGroupAction, ControlZoneAction, VersionedFlow};
-use std::collections::HashMap;
+use chrono::Utc;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 pub(crate) struct DeviceBuilder {
@@ -106,4 +107,8 @@ pub(crate) fn flow_using_preset(id: &str, name: &str, revision: u64, preset_id: 
     let flow = Flow::new(id.to_string(), name.to_string(), None, Some(trigger), Arc::new(start_node), HashMap::new())
         .expect("valid flow");
     VersionedFlow { flow: Arc::new(flow), revision }
+}
+
+pub(crate) fn user() -> User {
+    User { id: "johan-id".to_string(), name: "Johan".to_string(), permissions: BTreeSet::new(), created_at: Utc::now() }
 }

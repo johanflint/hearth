@@ -1,7 +1,8 @@
 use crate::attention::FlowRunReporter;
 use crate::claim_registry::{AuthorizeError, Claim, ClaimOrigin, ClaimRegistry};
+use crate::dispatch::dispatch;
 use crate::domain::controller_registry::RegisteredController;
-use crate::domain::{ClaimMode, Command, CommandFailure, Device, DispatchId, GeoLocation, controller_registry};
+use crate::domain::{ClaimMode, Command, Device, GeoLocation, controller_registry};
 use crate::event_log::{EventLogMessage, EventLogSender, Origins};
 use crate::flow_engine::flow::Flow;
 use crate::flow_engine::property_command::ResolvedPropertyCommand;
@@ -258,24 +259,8 @@ async fn dispatch_commands(
 ) {
     let dispatches = authorize_dispatches(claim_registry, snapshot, dispatch_map);
     for (controller, command, origins) in controller_commands(snapshot, dispatches) {
-        let dispatch_id = DispatchId::new();
-        event_log::send(event_log, EventLogMessage::Dispatched { id: dispatch_id, at: Utc::now(), origins });
-        if let Err(failures) = controller.execute(dispatch_id, command).await {
-            let integration = controller.id();
-            for CommandFailure { device_id, reason, detail } in failures {
-                event_log::send(
-                    event_log,
-                    EventLogMessage::CommandFailed {
-                        at: Utc::now(),
-                        dispatch_id,
-                        integration,
-                        device_id,
-                        reason,
-                        detail,
-                    },
-                );
-            }
-        }
+        // Failures are in the event log, a flow has no one to report them to
+        let _ = dispatch(&controller, command, origins, None /* no user */, event_log).await;
     }
 }
 
@@ -452,7 +437,7 @@ mod tests {
     use super::*;
     use crate::attention::FlowRun;
     use crate::domain::property::{BooleanProperty, PropertyType};
-    use crate::domain::{Color, Controller, FailureReason, Group, Owner, Zone};
+    use crate::domain::{Color, CommandFailure, Controller, DispatchId, FailureReason, Group, Owner, Zone};
     use crate::domain::{Number, Value};
     use crate::flow_engine::action::DeviceCommand;
     use crate::flow_engine::flow::{FlowLink, FlowNode, FlowNodeKind};
@@ -1331,7 +1316,8 @@ mod tests {
 
         dispatch_commands(&snapshot_with_device(device), dispatch_map, &ClaimRegistry::default(), &event_log).await;
 
-        let Ok(EventLogMessage::Dispatched { id, .. }) = rx.try_recv() else { panic!("expected a dispatch") };
+        let Ok(EventLogMessage::Dispatched { id, user_id, .. }) = rx.try_recv() else { panic!("expected a dispatch") };
+        assert_eq!(user_id, None);
         let Ok(EventLogMessage::CommandFailed { dispatch_id, integration, device_id, reason, detail, .. }) =
             rx.try_recv()
         else {
