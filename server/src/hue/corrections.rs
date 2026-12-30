@@ -10,7 +10,7 @@ const UNNOTICEABLE_MIREK: u64 = 5;
 const UNNOTICEABLE_XY: f64 = 0.005;
 
 pub fn is_unnoticeable_correction(change: &LightChanged, device: &Device) -> bool {
-    if change.on.is_some() || change.dimming.is_some() {
+    if change.on.is_some() || change.dimming.is_some() || change.effects_v2.is_some() {
         return false;
     }
 
@@ -115,6 +115,13 @@ mod tests {
         let change = change(
             json!({ "dimming": { "brightness": 50.0 }, "color_temperature": { "mirek": 233, "mirek_valid": true } }),
         );
+
+        assert!(!is_unnoticeable_correction(&change, &device()));
+    }
+
+    #[test]
+    fn changing_an_effect_is_never_a_correction() {
+        let change = change(json!({ "effects_v2": { "status": { "effect": "fire" } } }));
 
         assert!(!is_unnoticeable_correction(&change, &device()));
     }

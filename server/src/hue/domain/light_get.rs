@@ -158,6 +158,25 @@ pub struct LightChanged {
     pub dimming: Option<Dimming>,
     pub color_temperature: Option<ChangedColorTemperature>,
     pub color: Option<ChangedColor>,
+    pub effects_v2: Option<ChangedEffects>,
+}
+
+// Events only carry what changed, so everything is optional. The bridge sends the effect and its parameters in
+// separate events, and a stopped effect as `no_effect` with `null` parameters.
+#[derive(Debug, Deserialize)]
+pub struct ChangedEffects {
+    pub status: Option<ChangedEffectsStatus>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ChangedEffectsStatus {
+    pub effect: Option<String>,
+    pub parameters: Option<ChangedEffectParameters>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ChangedEffectParameters {
+    pub speed: Option<f64>, // >= 0 && <= 1, absent when only the color of the effect changed
 }
 
 #[derive(Debug, Deserialize)]
