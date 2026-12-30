@@ -60,6 +60,33 @@ pub fn map_light_changed_property(property: LightChanged, initiated_by: Initiate
         });
     }
 
+    if let Some(status) = property.effects_v2.and_then(|effects| effects.status) {
+        let stopped = status.effect.as_deref() == Some("no_effect");
+        if let Some(effect) = status.effect {
+            events.push(Event::EnumPropertyChanged {
+                device_id: property.owner.rid.to_string(),
+                property_id: PropertyLocator::Name("effect".to_string()),
+                value: Some(effect),
+                initiated_by,
+                at,
+                device_reached: true,
+            });
+        }
+
+        // Hue's speed runs from 0 to 1, and is only known while an effect plays
+        let speed = status.parameters.and_then(|parameters| parameters.speed).map(|speed| Number::Float(speed * 100.0));
+        if speed.is_some() || stopped {
+            events.push(Event::NumberPropertyChanged {
+                device_id: property.owner.rid.to_string(),
+                property_id: PropertyLocator::Name("effectSpeed".to_string()),
+                value: speed,
+                initiated_by,
+                at,
+                device_reached: true,
+            });
+        }
+    }
+
     events
 }
 
@@ -73,6 +100,7 @@ mod tests {
     use crate::hue::domain::{ChangedColor, ChangedColorTemperature, ColorGamut, Dimming, HueOwner, On, Xy};
     use pretty_assertions::assert_eq;
     use rstest::rstest;
+    use serde_json::json;
 
     fn at() -> DateTime<Utc> {
         "2026-12-07T21:00:00Z".parse().unwrap()
@@ -87,6 +115,7 @@ mod tests {
             dimming: None,
             color_temperature: None,
             color: None,
+            effects_v2: None,
         };
 
         let result = map_light_changed_property(light_changed, InitiatedBy::Hearth(DispatchId::new()), at());
@@ -103,6 +132,7 @@ mod tests {
             dimming: None,
             color_temperature: None,
             color: None,
+            effects_v2: None,
         };
 
         let result = map_light_changed_property(light_changed, InitiatedBy::Hearth(dispatch_id), at());
@@ -130,6 +160,7 @@ mod tests {
             dimming: Some(Dimming { brightness: 20.8, min_dim_level: None }),
             color_temperature: None,
             color: None,
+            effects_v2: None,
         };
 
         let result = map_light_changed_property(light_changed, InitiatedBy::Hearth(dispatch_id), at());
@@ -157,6 +188,7 @@ mod tests {
             dimming: None,
             color_temperature: Some(ChangedColorTemperature { mirek: Some(153), mirek_valid: true }),
             color: None,
+            effects_v2: None,
         };
 
         let result = map_light_changed_property(light_changed, InitiatedBy::Hearth(dispatch_id), at());
@@ -183,6 +215,7 @@ mod tests {
             dimming: None,
             color_temperature: Some(ChangedColorTemperature { mirek: Some(100), mirek_valid: false }),
             color: None,
+            effects_v2: None,
         };
 
         let result = map_light_changed_property(light_changed, InitiatedBy::Hearth(DispatchId::new()), at());
@@ -201,6 +234,7 @@ mod tests {
             dimming: None,
             color_temperature: Some(ChangedColorTemperature { mirek: Some(mirek), mirek_valid: true }),
             color: None,
+            effects_v2: None,
         };
 
         let result = map_light_changed_property(light_changed, InitiatedBy::Hearth(dispatch_id), at());
@@ -234,6 +268,7 @@ mod tests {
                     blue: Xy { x: 0.5, y: 0.6 },
                 }),
             }),
+            effects_v2: None,
         };
 
         let result = map_light_changed_property(light_changed, InitiatedBy::External, at());
@@ -265,6 +300,7 @@ mod tests {
             dimming: Some(Dimming { brightness: 50.0, min_dim_level: None }),
             color_temperature: Some(ChangedColorTemperature { mirek: Some(300), mirek_valid: true }),
             color: Some(ChangedColor { xy: Xy { x: 0.0, y: 0.0 }, gamut: None }),
+            effects_v2: None,
         };
 
         let events = map_light_changed_property(light_changed, InitiatedBy::External, at());
@@ -278,6 +314,84 @@ mod tests {
                 other => panic!("unexpected event: {other:?}"),
             };
             assert_eq!(initiated_by, InitiatedBy::External);
+        }
+    }
+
+    #[test]
+    fn maps_a_started_effect() {
+        let light_changed = effects_changed(json!({ "status": { "effect": "fire" } }));
+
+        let result = map_light_changed_property(light_changed, InitiatedBy::External, at());
+
+        assert_eq!(result, vec![effect_changed("fire")]);
+    }
+
+    #[test]
+    fn maps_the_speed_of_an_effect() {
+        let light_changed = effects_changed(json!({
+            "status": {
+                "parameters": {
+                    "color": { "xy": { "x": 0.4932, "y": 0.415 } },
+                    "color_temperature": { "mirek": 430, "mirek_valid": true },
+                    "speed": 0.5
+                }
+            }
+        }));
+
+        let result = map_light_changed_property(light_changed, InitiatedBy::External, at());
+
+        assert_eq!(result, vec![effect_speed_changed(Some(Float(50.0)))]);
+    }
+
+    #[test]
+    fn maps_a_stopped_effect_without_a_speed() {
+        let light_changed = effects_changed(json!({ "status": { "effect": "no_effect", "parameters": null } }));
+
+        let result = map_light_changed_property(light_changed, InitiatedBy::External, at());
+
+        assert_eq!(result, vec![effect_changed("no_effect"), effect_speed_changed(None)]);
+    }
+
+    #[rstest]
+    #[case::without_status(json!({}))]
+    #[case::without_effect_and_parameters(json!({ "status": {} }))]
+    #[case::with_only_a_color(json!({ "status": { "parameters": { "color": { "xy": { "x": 0.17, "y": 0.7 } } } } }))]
+    fn maps_no_effect_changes(#[case] effects: serde_json::Value) {
+        let light_changed = effects_changed(effects);
+
+        let result = map_light_changed_property(light_changed, InitiatedBy::External, at());
+
+        assert_eq!(result.len(), 0);
+    }
+
+    fn effects_changed(effects: serde_json::Value) -> LightChanged {
+        serde_json::from_value(json!({
+            "id": "42",
+            "owner": { "rid": "84a3be14-5d90-4165-ac64-818b7981bb32", "rtype": "device" },
+            "effects_v2": effects,
+        }))
+        .unwrap()
+    }
+
+    fn effect_changed(effect: &str) -> Event {
+        Event::EnumPropertyChanged {
+            device_id: "84a3be14-5d90-4165-ac64-818b7981bb32".to_string(),
+            property_id: PropertyLocator::Name("effect".to_string()),
+            value: Some(effect.to_string()),
+            initiated_by: InitiatedBy::External,
+            at: at(),
+            device_reached: true,
+        }
+    }
+
+    fn effect_speed_changed(speed: Option<Number>) -> Event {
+        NumberPropertyChanged {
+            device_id: "84a3be14-5d90-4165-ac64-818b7981bb32".to_string(),
+            property_id: PropertyLocator::Name("effectSpeed".to_string()),
+            value: speed,
+            initiated_by: InitiatedBy::External,
+            at: at(),
+            device_reached: true,
         }
     }
 }

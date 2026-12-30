@@ -1,6 +1,6 @@
 use crate::app_config::AppConfig;
 use crate::domain::property::{
-    BooleanProperty, ColorProperty, NumberProperty, Property, PropertyError, PropertyType, ValidatedValue,
+    BooleanProperty, ColorProperty, EnumProperty, NumberProperty, Property, PropertyError, PropertyType, ValidatedValue,
 };
 use crate::domain::{
     Color, Command, CommandFailure, Controller, Device, DeviceType, DispatchId, FailureReason, Group, Zone,
@@ -9,7 +9,7 @@ use crate::domain::{Number, Value};
 use crate::extensions::unsigned_ints_ext::MirekConversions;
 use crate::flow_engine::property_command::ResolvedPropertyCommand;
 use crate::hue::clip_to_gamut::clip_to_gamut;
-use crate::hue::domain::{HueResponse, LightRequest, MotionRequest, On, SetSensitivity};
+use crate::hue::domain::{HueResponse, LightRequest, MotionRequest, NO_EFFECT, On, SetSensitivity};
 use crate::hue::pending_writes::PendingWrites;
 use crate::metrics::Metric;
 use async_trait::async_trait;
@@ -169,7 +169,64 @@ impl HueController {
             })
         });
 
-        Some((light_id.to_string(), LightRequest::new(on, brightness, color_temperature, color, transition)))
+        let effect_speed = device.get_property_of_type::<NumberProperty>(PropertyType::EffectSpeed).and_then(
+            |effect_speed_property| {
+                property
+                    .get(effect_speed_property.name())
+                    .and_then(|pc| match pc.value {
+                        Value::Number(value) => Some(value),
+                        _ => None,
+                    })
+                    .and_then(|effect_speed| match effect_speed_property.validate_value(effect_speed) {
+                        ValidatedValue::Valid(value) => value.as_f64(),
+                        ValidatedValue::Clamped(value, error) => {
+                            warn!(
+                                device_id = device.id,
+                                "✨ Effect speed value of '{}%' is invalid ({}), clamped to '{}%'",
+                                effect_speed,
+                                error,
+                                value
+                            );
+                            value.as_f64()
+                        }
+                        ValidatedValue::Invalid(error) => {
+                            warn!(device_id = device.id, "✨ Effect speed value is invalid: {}", error);
+                            None
+                        }
+                    })
+                    .map(|effect_speed| effect_speed / 100.0)
+            },
+        );
+
+        let effect = device.get_property_of_type::<EnumProperty>(PropertyType::Effect).and_then(|effect_property| {
+            property
+                .get(effect_property.name())
+                .and_then(|pc| match &pc.value {
+                    Value::String(value) if effect_property.allowed_values().contains(value) => Some(value.clone()),
+                    Value::String(value) => {
+                        warn!(
+                            device_id = device.id,
+                            "✨ Effect '{}' is not supported by light '{}'", value, device.name
+                        );
+                        None
+                    }
+                    _ => None,
+                })
+                // Hue only changes the speed of an effect together with the effect
+                .or_else(|| {
+                    effect_property
+                        .value()
+                        .filter(|value| effect_speed.is_some() && *value != NO_EFFECT)
+                        .map(str::to_string)
+                })
+        });
+
+        if effect_speed.is_some() && effect.as_deref().is_none_or(|effect| effect == NO_EFFECT) {
+            warn!(device_id = device.id, "✨ Effect speed is ignored, light '{}' plays no effect", device.name);
+        }
+
+        let request = LightRequest::new(on, brightness, color_temperature, color, effect, effect_speed, transition);
+        Some((light_id.to_string(), request))
     }
 
     async fn control_device_light(
@@ -239,6 +296,11 @@ impl HueController {
 
         // The grouped light would also control the lights that were skipped
         if light_writes.len() != devices.len() {
+            return self.control_lights_separately(&light_writes, dispatch_id).await;
+        }
+
+        // Hue's grouped light has no effects
+        if first.request.effects_v2.is_some() {
             return self.control_lights_separately(&light_writes, dispatch_id).await;
         }
 
@@ -446,7 +508,7 @@ mod tests {
     use super::*;
     use crate::app_config::AppConfigBuilder;
     use crate::domain::Owner;
-    use crate::domain::property::{CartesianCoordinate, Gamut};
+    use crate::domain::property::{CartesianCoordinate, Gamut, Unit};
     use crate::hue::client::new_client;
     use crate::hue::domain::LightChanged;
     use crate::hue::integration::ID;
@@ -838,6 +900,59 @@ mod tests {
         );
     }
 
+    #[rstest]
+    #[case::start_an_effect("no_effect", vec![("effect", Value::String("fire".to_string()))], json!({ "effects_v2": { "action": { "effect": "fire" } } }))]
+    #[case::start_an_effect_with_a_color_and_speed("no_effect", vec![("effect", Value::String("fire".to_string())), ("color", color(0.2, 0.1)), ("effectSpeed", Value::Number(Number::PositiveInt(30)))], json!({ "effects_v2": { "action": { "effect": "fire", "parameters": { "color": { "xy": { "x": 0.2, "y": 0.1 } }, "speed": 0.3 } } } }))]
+    #[case::change_the_speed_of_the_playing_effect("fire", vec![("effectSpeed", Value::Number(Number::PositiveInt(30)))], json!({ "effects_v2": { "action": { "effect": "fire", "parameters": { "speed": 0.3 } } } }))]
+    #[case::stop_the_effect_with_a_color("fire", vec![("effect", Value::String("no_effect".to_string())), ("color", color(0.2, 0.1))], json!({ "color": { "xy": { "x": 0.2, "y": 0.1 } }, "effects_v2": { "action": { "effect": "no_effect" } } }))]
+    #[case::ignore_a_speed_when_the_effect_stops("fire", vec![("effect", Value::String("no_effect".to_string())), ("effectSpeed", Value::Number(Number::PositiveInt(30)))], json!({ "effects_v2": { "action": { "effect": "no_effect" } } }))]
+    #[case::ignore_an_unsupported_effect("no_effect", vec![("effect", Value::String("prism".to_string()))], json!({}))]
+    #[case::ignore_a_speed_without_a_playing_effect("no_effect", vec![("effectSpeed", Value::Number(Number::PositiveInt(30)))], json!({}))]
+    #[tokio::test]
+    async fn control_device_sends_the_effect_of_a_light(
+        #[case] effect: &str,
+        #[case] property: Vec<(&str, Value)>,
+        #[case] expected: serde_json::Value,
+    ) {
+        let mut server = mockito::Server::new_async().await;
+        let light_mock = effect_mock(&mut server, "light1", expected).await;
+        let (controller, _) = controller(&server);
+        let property = property
+            .into_iter()
+            .map(|(name, value)| (name.to_string(), ResolvedPropertyCommand { value, transition: None }))
+            .collect();
+        let command =
+            Command::ControlDevice { device: effect_light("device1", "light1", effect), property: Arc::new(property) };
+
+        let result = controller.execute(DispatchId::new(), command).await;
+
+        assert_eq!(result, Ok(()));
+        light_mock.assert_async().await;
+    }
+
+    #[tokio::test]
+    async fn control_group_sends_a_request_per_light_when_it_sets_an_effect() {
+        let mut server = mockito::Server::new_async().await;
+        let expected = json!({ "effects_v2": { "action": { "effect": "fire" } } });
+        let group_mock = server.mock("PUT", Matcher::Regex("grouped_light".to_string())).expect(0).create_async().await;
+        let light1_mock = effect_mock(&mut server, "light1", expected.clone()).await;
+        let light2_mock = effect_mock(&mut server, "light2", expected).await;
+        let (controller, _) = controller(&server);
+        let devices = vec![effect_light("device1", "light1", "no_effect"), effect_light("device2", "light2", "candle")];
+        let property = HashMap::from([(
+            "effect".to_string(),
+            ResolvedPropertyCommand { value: Value::String("fire".to_string()), transition: None },
+        )]);
+
+        let result =
+            controller.execute(DispatchId::new(), control_group(Some(GROUPED_LIGHT_ID), devices, property)).await;
+
+        assert_eq!(result, Ok(()));
+        group_mock.assert_async().await;
+        light1_mock.assert_async().await;
+        light2_mock.assert_async().await;
+    }
+
     async fn turn_on_mock(server: &mut ServerGuard, resource: &str, id: &str, expected_requests: usize) -> Mock {
         server
             .mock("PUT", format!("/clip/v2/resource/{resource}/{id}").as_str())
@@ -860,6 +975,43 @@ mod tests {
         let xy = CartesianCoordinate::new(0.3, 0.3);
         let color = ColorProperty::new("color".to_string(), PropertyType::Color, false, None, xy, gamut);
         Arc::new(DeviceBuilder::new(device_id).with_properties(vec![Box::new(on), Box::new(color)]).build())
+    }
+
+    fn effect_light(device_id: &str, light_id: &str, effect: &str) -> Arc<Device> {
+        let on = BooleanProperty::new("on".to_string(), PropertyType::On, false, Some(light_id.to_string()), true);
+        let xy = CartesianCoordinate::new(0.58, 0.38);
+        let color = ColorProperty::new("color".to_string(), PropertyType::Color, false, None, xy, None);
+        let effect = EnumProperty::new(
+            "effect".to_string(),
+            PropertyType::Effect,
+            false,
+            Some(light_id.to_string()),
+            Some(effect.to_string()),
+            vec!["no_effect".to_string(), "candle".to_string(), "fire".to_string()],
+        )
+        .unwrap();
+        let effect_speed = NumberProperty::builder("effectSpeed".to_string(), PropertyType::EffectSpeed, false)
+            .external_id(light_id.to_string())
+            .unit(Unit::Percentage)
+            .float(None, Some(0.0), Some(100.0))
+            .build();
+        let properties: Vec<Box<dyn Property>> =
+            vec![Box::new(on), Box::new(color), Box::new(effect), Box::new(effect_speed)];
+        Arc::new(DeviceBuilder::new(device_id).with_properties(properties).build())
+    }
+
+    async fn effect_mock(server: &mut ServerGuard, light_id: &str, expected: serde_json::Value) -> Mock {
+        server
+            .mock("PUT", format!("/clip/v2/resource/light/{light_id}").as_str())
+            .match_body(Matcher::Json(expected))
+            .with_status(200)
+            .expect(1)
+            .create_async()
+            .await
+    }
+
+    fn color(x: f64, y: f64) -> Value {
+        Value::Color(Color::CIE_xyY { xy: CartesianCoordinate::new(x, y), brightness: 1.0 })
     }
 
     fn gamut_a() -> Gamut {
