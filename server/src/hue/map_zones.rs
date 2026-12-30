@@ -63,6 +63,7 @@ mod tests {
             dimming: None,
             color_temperature: None,
             color: None,
+            effects_v2: None,
         }
     }
 

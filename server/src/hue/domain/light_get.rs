@@ -12,6 +12,7 @@ pub struct LightGet {
     pub dimming: Option<Dimming>,
     pub color_temperature: Option<ColorTemperature>,
     pub color: Option<Color>,
+    pub effects_v2: Option<Effects>,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -129,6 +130,25 @@ pub enum GamutType {
     C,
 }
 
+// Effect names are strings, so an effect added by a newer bridge doesn't fail parsing all lights
+#[derive(Debug, Deserialize)]
+pub struct Effects {
+    pub status: EffectsStatus,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EffectsStatus {
+    pub effect: String,
+    pub effect_values: Vec<String>, // the effects that can be reported
+    pub parameters: Option<EffectParameters>,
+}
+
+// The color and color temperature of an effect are left out, the top-level ones follow them
+#[derive(Debug, Deserialize)]
+pub struct EffectParameters {
+    pub speed: f64, // >= 0 && <= 1
+}
+
 #[derive(Debug, Deserialize)]
 pub struct LightChanged {
     #[allow(dead_code)]
@@ -172,5 +192,37 @@ mod tests {
         let request = LightRequest::new(Some(On { on: false }), None, None, None, None);
 
         assert_eq!(serde_json::to_value(request).unwrap(), json!({ "on": { "on": false } }));
+    }
+
+    #[test]
+    fn effects_deserialize_the_current_effect() {
+        let effects: Effects = serde_json::from_value(json!({
+            "action": { "effect_values": ["no_effect", "candle", "fire"] },
+            "status": {
+                "effect": "fire",
+                "effect_values": ["no_effect", "candle", "fire"],
+                "parameters": {
+                    "color": { "xy": { "x": 0.58, "y": 0.38 } },
+                    "color_temperature": { "mirek": 50, "mirek_valid": false },
+                    "speed": 0.5
+                }
+            }
+        }))
+        .unwrap();
+
+        assert_eq!(effects.status.effect, "fire");
+        assert_eq!(effects.status.effect_values, ["no_effect", "candle", "fire"]);
+        assert_eq!(effects.status.parameters.unwrap().speed, 0.5);
+    }
+
+    #[test]
+    fn effects_deserialize_a_status_without_parameters() {
+        let effects: Effects = serde_json::from_value(json!({
+            "action": { "effect_values": ["no_effect"] },
+            "status": { "effect": "no_effect", "effect_values": ["no_effect"] }
+        }))
+        .unwrap();
+
+        assert!(effects.status.parameters.is_none());
     }
 }

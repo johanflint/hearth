@@ -406,6 +406,14 @@ pub fn evaluate(expression: &Expression, context: &Context) -> Result<Value, Exp
                     let motion_last_changed_property = property.as_any().downcast_ref::<DateTimeProperty>().unwrap();
                     Ok(motion_last_changed_property.value().map(Value::DateTime).unwrap_or(Value::None))
                 }
+                PropertyType::Effect => {
+                    let enum_property = property.as_any().downcast_ref::<EnumProperty>().unwrap();
+                    Ok(enum_property.value().map(|v| Value::String(v.to_string())).unwrap_or(Value::None))
+                }
+                PropertyType::EffectSpeed => {
+                    let number_property = property.as_any().downcast_ref::<NumberProperty>().unwrap();
+                    Ok(number_property.value().map(Value::Number).unwrap_or(Value::None))
+                }
                 PropertyType::Enabled => {
                     let enabled_property = property.as_any().downcast_ref::<BooleanProperty>().unwrap();
                     Ok(Value::Boolean(enabled_property.value()))

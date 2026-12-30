@@ -1,5 +1,6 @@
 use crate::domain::property::{
-    BooleanProperty, CartesianCoordinate, ColorProperty, NumberProperty, Property, PropertyType, Unit,
+    BooleanProperty, CartesianCoordinate, ColorProperty, EnumProperty, NumberProperty, Property, PropertyError,
+    PropertyType, Unit,
 };
 use crate::domain::{Device, DeviceType};
 use crate::extensions::unsigned_ints_ext::MirekConversions;
@@ -19,7 +20,7 @@ pub fn map_lights(
                 .remove(&light.owner.rid)
                 .ok_or(MapLightsError::UnknownDevice { device_id: light.owner.rid })?;
 
-            let mut properties = HashMap::with_capacity(4);
+            let mut properties = HashMap::with_capacity(6);
 
             let on_property: Box<dyn Property> = Box::new(BooleanProperty::new(
                 "on".to_string(),
@@ -71,6 +72,32 @@ pub fn map_lights(
                 properties.insert(color_property.name().to_owned(), color_property);
             }
 
+            if let Some(effects) = light.effects_v2 {
+                let effect_property: Box<dyn Property> = Box::new(
+                    EnumProperty::new(
+                        "effect".to_string(),
+                        PropertyType::Effect,
+                        false,
+                        Some(light.id.clone()),
+                        Some(effects.status.effect),
+                        effects.status.effect_values,
+                    )
+                    .map_err(|source| MapLightsError::InvalidEffectProperty { light_id: light.id.clone(), source })?,
+                );
+                properties.insert(effect_property.name().to_owned(), effect_property);
+
+                // Hue's speed runs from 0 to 1, and is only known while an effect plays
+                let speed = effects.status.parameters.map(|parameters| parameters.speed * 100.0);
+                let effect_speed_property: Box<dyn Property> = Box::new(
+                    NumberProperty::builder("effectSpeed".to_string(), PropertyType::EffectSpeed, false)
+                        .external_id(light.id.clone())
+                        .unit(Unit::Percentage)
+                        .float(speed, Some(0.0), Some(100.0))
+                        .build(),
+                );
+                properties.insert(effect_speed_property.name().to_owned(), effect_speed_property);
+            }
+
             Ok(Device {
                 id: device_get.id,
                 r#type: DeviceType::Light,
@@ -94,6 +121,12 @@ pub fn map_lights(
 pub enum MapLightsError {
     #[error("unknown device '{device_id}'")]
     UnknownDevice { device_id: String },
+    #[error("invalid effect property for light '{light_id}': {source}")]
+    InvalidEffectProperty {
+        light_id: String,
+        #[source]
+        source: PropertyError,
+    },
 }
 
 #[cfg(test)]
@@ -102,6 +135,7 @@ mod tests {
     use crate::domain::property::Gamut;
     use crate::hue::domain::{HueResponse, Metadata, ProductData};
     use pretty_assertions::assert_eq;
+    use serde_json::json;
 
     #[tokio::test]
     async fn test_map_lights() -> Result<(), MapLightsError> {
@@ -188,5 +222,117 @@ mod tests {
         );
 
         Ok(())
+    }
+
+    #[test]
+    fn map_lights_maps_a_playing_effect_and_its_speed() -> Result<(), MapLightsError> {
+        let light = light(Some(json!({
+            "status": {
+                "effect": "fire",
+                "effect_values": ["no_effect", "candle", "fire"],
+                "parameters": { "speed": 0.5 }
+            }
+        })));
+
+        let devices = map_lights(vec![light], &mut device_map())?;
+
+        let properties = &devices[0].properties;
+        assert_eq!(&properties["effect"], &effect_property("fire"));
+        assert_eq!(&properties["effectSpeed"], &effect_speed_property(Some(50.0)));
+        Ok(())
+    }
+
+    #[test]
+    fn map_lights_maps_no_effect_without_a_speed() -> Result<(), MapLightsError> {
+        let light = light(Some(json!({
+            "status": { "effect": "no_effect", "effect_values": ["no_effect", "candle", "fire"] }
+        })));
+
+        let devices = map_lights(vec![light], &mut device_map())?;
+
+        let properties = &devices[0].properties;
+        assert_eq!(&properties["effect"], &effect_property("no_effect"));
+        assert_eq!(&properties["effectSpeed"], &effect_speed_property(None));
+        Ok(())
+    }
+
+    #[test]
+    fn map_lights_skips_the_effect_of_a_light_without_effects() -> Result<(), MapLightsError> {
+        let light = light(None);
+
+        let devices = map_lights(vec![light], &mut device_map())?;
+
+        let properties = &devices[0].properties;
+        assert!(!properties.contains_key("effect"));
+        assert!(!properties.contains_key("effectSpeed"));
+        Ok(())
+    }
+
+    #[test]
+    fn map_lights_returns_an_error_for_an_effect_outside_its_values() {
+        let light = light(Some(json!({
+            "status": { "effect": "prism", "effect_values": ["no_effect", "candle", "fire"] }
+        })));
+
+        let result = map_lights(vec![light], &mut device_map());
+
+        assert!(matches!(
+            result,
+            Err(MapLightsError::InvalidEffectProperty { light_id, .. }) if light_id == LIGHT_ID
+        ));
+    }
+
+    const LIGHT_ID: &str = "43e4f3a7-8b35-4b0c-a2ba-e6ca8f4c099b";
+    const DEVICE_ID: &str = "ab917a9a-a7d5-4853-9518-75909236a182";
+
+    fn light(effects: Option<serde_json::Value>) -> LightGet {
+        serde_json::from_value(json!({
+            "id": LIGHT_ID,
+            "owner": { "rid": DEVICE_ID, "rtype": "device" },
+            "on": { "on": true },
+            "effects_v2": effects,
+        }))
+        .unwrap()
+    }
+
+    fn device_map() -> HashMap<String, DeviceGet> {
+        let device_get = DeviceGet {
+            id: DEVICE_ID.to_string(),
+            product_data: ProductData {
+                model_id: "929003535301".to_string(),
+                manufacturer_name: "Signify Netherlands B.V.".to_string(),
+                product_name: "Hue OmniGlow".to_string(),
+                product_archetype: "hue_omniglow".to_string(),
+                certified: true,
+                software_version: "1.0.0".to_string(),
+                hardware_platform_type: None,
+            },
+            metadata: Metadata { name: "Bureau".to_string(), archetype: "hue_omniglow".to_string() },
+        };
+        HashMap::from([(device_get.id.clone(), device_get)])
+    }
+
+    fn effect_property(effect: &str) -> Box<dyn Property> {
+        Box::new(
+            EnumProperty::new(
+                "effect".to_string(),
+                PropertyType::Effect,
+                false,
+                Some(LIGHT_ID.to_string()),
+                Some(effect.to_string()),
+                vec!["no_effect".to_string(), "candle".to_string(), "fire".to_string()],
+            )
+            .unwrap(),
+        )
+    }
+
+    fn effect_speed_property(speed: Option<f64>) -> Box<dyn Property> {
+        Box::new(
+            NumberProperty::builder("effectSpeed".to_string(), PropertyType::EffectSpeed, false)
+                .external_id(LIGHT_ID.to_string())
+                .unit(Unit::Percentage)
+                .float(speed, Some(0.0), Some(100.0))
+                .build(),
+        )
     }
 }

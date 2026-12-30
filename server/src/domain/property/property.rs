@@ -78,6 +78,8 @@ pub enum PropertyType {
     ContactSensor,
     ContactSensorLastChanged,
     Connectivity,
+    Effect,
+    EffectSpeed,
     Enabled,
     Illuminance,
     IlluminanceLastChanged,

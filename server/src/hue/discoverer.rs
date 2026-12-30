@@ -341,6 +341,26 @@ mod tests {
             false,
         ));
 
+        let effect_property: Box<dyn Property> = Box::new(
+            EnumProperty::new(
+                "effect".to_string(),
+                PropertyType::Effect,
+                false,
+                Some("703c7167-ff79-4fd4-a3d9-635b3f237a4f".to_string()),
+                Some("no_effect".to_string()),
+                vec!["no_effect".to_string(), "candle".to_string()],
+            )
+            .unwrap(),
+        );
+
+        let effect_speed_property: Box<dyn Property> = Box::new(
+            NumberProperty::builder("effectSpeed".to_string(), PropertyType::EffectSpeed, false)
+                .external_id("703c7167-ff79-4fd4-a3d9-635b3f237a4f".to_string())
+                .unit(Unit::Percentage)
+                .float(None, Some(0.0), Some(100.0))
+                .build(),
+        );
+
         let enabled_property: Box<dyn Property> = Box::new(BooleanProperty::new(
             "enabled".to_string(),
             PropertyType::Enabled,
@@ -480,6 +500,8 @@ mod tests {
                 claimable: true,
                 properties: HashMap::from([
                     (on_property.name().to_string(), on_property),
+                    (effect_property.name().to_string(), effect_property),
+                    (effect_speed_property.name().to_string(), effect_speed_property),
                     ("connectivity".to_string(), connectivity_property("connected")),
                     ("batteryLevel".to_string(), battery_level_property(Some(2))),
                     ("batteryState".to_string(), battery_state_property(Some("low"))),
