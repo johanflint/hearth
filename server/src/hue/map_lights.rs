@@ -17,7 +17,7 @@ pub fn map_lights(
         .map(|light| {
             let device_get = device_map
                 .remove(&light.owner.rid)
-                .ok_or_else(|| MapLightsError::UnknownDevice { device_id: light.owner.rid })?;
+                .ok_or(MapLightsError::UnknownDevice { device_id: light.owner.rid })?;
 
             let mut properties = HashMap::with_capacity(4);
 
@@ -30,7 +30,7 @@ pub fn map_lights(
             ));
             properties.insert(on_property.name().to_owned(), on_property);
 
-            light.dimming.map(|dimming| {
+            if let Some(dimming) = light.dimming {
                 let brightness_property: Box<dyn Property> = Box::new(
                     NumberProperty::builder("brightness".to_string(), PropertyType::Brightness, false)
                         .external_id(light.id.clone())
@@ -39,9 +39,9 @@ pub fn map_lights(
                         .build(),
                 );
                 properties.insert(brightness_property.name().to_owned(), brightness_property);
-            });
+            }
 
-            light.color_temperature.map(|temperature| {
+            if let Some(temperature) = light.color_temperature {
                 let mirek_value = temperature.mirek.unwrap_or(temperature.mirek_schema.mirek_minimum);
 
                 let color_temperature_property: Box<dyn Property> = Box::new(
@@ -57,10 +57,10 @@ pub fn map_lights(
                 );
 
                 properties.insert(color_temperature_property.name().to_owned(), color_temperature_property);
-            });
+            }
 
-            light.color.map(|color| {
-                let brightness_property: Box<dyn Property> = Box::new(ColorProperty::new(
+            if let Some(color) = light.color {
+                let color_property: Box<dyn Property> = Box::new(ColorProperty::new(
                     "color".to_string(),
                     PropertyType::Color,
                     false,
@@ -68,8 +68,8 @@ pub fn map_lights(
                     CartesianCoordinate::new(color.xy.x, color.xy.y),
                     color.gamut.map(|mut g| g.take_gamut()),
                 ));
-                properties.insert(brightness_property.name().to_owned(), brightness_property);
-            });
+                properties.insert(color_property.name().to_owned(), color_property);
+            }
 
             Ok(Device {
                 id: device_get.id,
