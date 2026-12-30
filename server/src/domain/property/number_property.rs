@@ -60,7 +60,7 @@ impl NumberProperty {
     }
 
     pub fn value(&self) -> Option<Number> {
-        self.value.clone()
+        self.value
     }
 
     pub fn validate_value(&self, value: Number) -> ValidatedValue {
@@ -68,16 +68,16 @@ impl NumberProperty {
             return ValidatedValue::Invalid(PropertyError::ReadOnly);
         }
 
-        if let Some(minimum) = &self.minimum {
-            if &value < minimum {
-                return ValidatedValue::Clamped(minimum.clone(), PropertyError::ValueTooSmall);
-            }
+        if let Some(minimum) = &self.minimum
+            && &value < minimum
+        {
+            return ValidatedValue::Clamped(*minimum, PropertyError::ValueTooSmall);
         }
 
-        if let Some(maximum) = &self.maximum {
-            if &value > maximum {
-                return ValidatedValue::Clamped(maximum.clone(), PropertyError::ValueTooLarge);
-            }
+        if let Some(maximum) = &self.maximum
+            && &value > maximum
+        {
+            return ValidatedValue::Clamped(*maximum, PropertyError::ValueTooLarge);
         }
 
         ValidatedValue::Valid(value)
@@ -140,7 +140,7 @@ impl Property for NumberProperty {
     }
 
     fn value_string(&self) -> String {
-        let value = self.value.map(|v| v.to_string()).unwrap_or(String::new());
+        let value = self.value.map(|v| v.to_string()).unwrap_or_default();
         format!("{}{}", value, self.unit)
     }
 
@@ -153,7 +153,7 @@ impl Property for NumberProperty {
     }
 
     fn eq_dyn(&self, other: &dyn Property) -> bool {
-        other.as_any().downcast_ref::<NumberProperty>().map_or(false, |o| self == o)
+        other.as_any().downcast_ref::<NumberProperty>() == Some(self)
     }
 
     fn clone_box(&self) -> Box<dyn Property> {
@@ -198,23 +198,23 @@ impl NumberPropertyBuilder {
 
     pub fn positive_int(mut self, value: Option<u64>, minimum: Option<u64>, maximum: Option<u64>) -> Self {
         self.value = value.map(Number::PositiveInt);
-        self.minimum = minimum.map(|v| Number::PositiveInt(v));
-        self.maximum = maximum.map(|v| Number::PositiveInt(v));
+        self.minimum = minimum.map(Number::PositiveInt);
+        self.maximum = maximum.map(Number::PositiveInt);
         self
     }
 
     #[allow(dead_code)]
     pub fn negative_int(mut self, value: Option<i64>, minimum: Option<i64>, maximum: Option<i64>) -> Self {
         self.value = value.map(Number::NegativeInt);
-        self.minimum = minimum.map(|v| Number::NegativeInt(v));
-        self.maximum = maximum.map(|v| Number::NegativeInt(v));
+        self.minimum = minimum.map(Number::NegativeInt);
+        self.maximum = maximum.map(Number::NegativeInt);
         self
     }
 
     pub fn float(mut self, value: Option<f64>, minimum: Option<f64>, maximum: Option<f64>) -> Self {
         self.value = value.map(Number::Float);
-        self.minimum = minimum.map(|v| Number::Float(v));
-        self.maximum = maximum.map(|v| Number::Float(v));
+        self.minimum = minimum.map(Number::Float);
+        self.maximum = maximum.map(Number::Float);
         self
     }
 
@@ -314,7 +314,7 @@ mod tests {
     fn validate_value_returns_valid_if_property_is_editable(#[case] value: Number) {
         let property = builder(false).negative_int(Some(42), Some(-100), Some(100)).build();
 
-        let result = property.validate_value(value.clone());
+        let result = property.validate_value(value);
 
         assert_eq!(result, ValidatedValue::Valid(value));
     }
