@@ -1,5 +1,5 @@
 use crate::app_config::AppConfig;
-use crate::domain::{Event, InitiatedBy, IntegrationError, IntegrationStatus, SharedStatus};
+use crate::domain::{DispatchId, Event, InitiatedBy, IntegrationError, IntegrationStatus, SharedStatus};
 use crate::hue::corrections::is_unnoticeable_correction;
 use crate::hue::discoverer::discover;
 use crate::hue::domain::{ChangedProperty, DataType, LightChanged, ServerSentEventPayload, UnknownProperty};
@@ -21,6 +21,7 @@ use crate::sse::{Config, SseMessage};
 use crate::store::StoreSnapshot;
 use chrono::Utc;
 use reqwest::Client;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
@@ -135,6 +136,7 @@ impl EventProcessor {
                 info!("🔹 {}", comment);
             }
             if let Some(data) = hue_event.data {
+                let confirmed_writes = confirm_light_writes(&data, &self.pending_writes);
                 for payload in data {
                     let data_type = payload.r#type;
                     for property in payload.data {
@@ -142,7 +144,7 @@ impl EventProcessor {
                             self.tx.clone(),
                             property,
                             data_type.clone(),
-                            self.pending_writes.clone(),
+                            &confirmed_writes,
                             &self.store_rx,
                         )
                         .await;
@@ -153,17 +155,35 @@ impl EventProcessor {
     }
 }
 
+// A write's echo spans several changes of a batch, and some changes are side effects that the write didn't ask for, like
+// the brightness of a started effect. So any confirmed change claims all changes of its light in the batch.
+fn confirm_light_writes(
+    data: &[ServerSentEventPayload],
+    pending_writes: &PendingWrites,
+) -> HashMap<String, DispatchId> {
+    let now = Instant::now();
+    let mut confirmed_writes = HashMap::new();
+    for property in data.iter().flat_map(|payload| &payload.data) {
+        if let ChangedProperty::Light(change) = property
+            && let Some(dispatch_id) = pending_writes.confirm(change, now)
+        {
+            confirmed_writes.entry(change.id.clone()).or_insert(dispatch_id);
+        }
+    }
+    confirmed_writes
+}
+
 async fn handle_changed_property(
     tx: Sender<Event>,
     property: ChangedProperty,
     data_type: DataType,
-    pending_writes: Arc<PendingWrites>,
+    confirmed_writes: &HashMap<String, DispatchId>,
     store_rx: &WatchReceiver<StoreSnapshot>,
 ) {
     let at = Utc::now();
     match property {
         ChangedProperty::Light(property) => {
-            let initiated_by = light_initiated_by(&property, &pending_writes, store_rx);
+            let initiated_by = light_initiated_by(&property, confirmed_writes, store_rx);
             debug!(light_id = property.id, ?initiated_by, "Light changed");
             for event in map_light_changed_property(property, initiated_by, at) {
                 tx.send(event).await.unwrap_or_else(|e| {
@@ -252,11 +272,11 @@ async fn handle_changed_property(
 
 fn light_initiated_by(
     change: &LightChanged,
-    pending_writes: &PendingWrites,
+    confirmed_writes: &HashMap<String, DispatchId>,
     store_rx: &WatchReceiver<StoreSnapshot>,
 ) -> InitiatedBy {
-    if let Some(dispatch_id) = pending_writes.confirm(change, Instant::now()) {
-        return InitiatedBy::Hearth(dispatch_id);
+    if let Some(dispatch_id) = confirmed_writes.get(&change.id) {
+        return InitiatedBy::Hearth(*dispatch_id);
     }
 
     let snapshot = store_rx.borrow().clone(); // Cheap: clones the Arcs
@@ -305,12 +325,10 @@ mod tests {
     use super::*;
     use crate::app_config::AppConfigBuilder;
     use crate::domain::Device;
-    use crate::domain::DispatchId;
     use crate::domain::property::CartesianCoordinate;
     use crate::hue::domain::LightRequest;
     use crate::test_support::DeviceBuilder;
     use serde_json::json;
-    use std::collections::HashMap;
     use tokio::sync::watch;
 
     const LIGHT_ID: &str = "light_id";
@@ -334,15 +352,52 @@ mod tests {
         serde_json::from_value(json!({ "id": LIGHT_ID, "owner": { "rid": DEVICE_ID, "rtype": "device" }, "color": { "xy": { "x": x, "y": y } } })).unwrap()
     }
 
+    fn light_payloads(changes: Vec<serde_json::Value>) -> Vec<ServerSentEventPayload> {
+        let changes: Vec<_> = changes
+            .into_iter()
+            .map(|change| {
+                let mut value =
+                    json!({ "id": LIGHT_ID, "owner": { "rid": DEVICE_ID, "rtype": "device" }, "type": "light" });
+                value.as_object_mut().unwrap().extend(change.as_object().unwrap().clone());
+                value
+            })
+            .collect();
+        serde_json::from_value(
+            json!([{ "id": "event_id", "creationtime": "2025-01-01T00:00:00Z", "type": "update", "data": changes }]),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn confirm_light_writes_claims_the_side_effects_of_a_write_for_its_dispatch() {
+        let dispatch_id = DispatchId::new();
+        let pending_writes = PendingWrites::default();
+        let request = LightRequest::new(None, None, None, None, Some("candle".to_string()), None, None);
+        pending_writes.record(dispatch_id, LIGHT_ID, &request, Instant::now());
+        // Hue reports the brightness of a started effect before the effect itself
+        let data = light_payloads(vec![
+            json!({ "dimming": { "brightness": 32.81 } }),
+            json!({ "effects_v2": { "status": { "effect": "candle" } } }),
+        ]);
+
+        assert_eq!(confirm_light_writes(&data, &pending_writes), HashMap::from([(LIGHT_ID.to_string(), dispatch_id)]));
+    }
+
+    #[test]
+    fn confirm_light_writes_ignores_a_batch_without_an_echo() {
+        let pending_writes = PendingWrites::default();
+        let data = light_payloads(vec![json!({ "dimming": { "brightness": 32.81 } })]);
+
+        assert!(confirm_light_writes(&data, &pending_writes).is_empty());
+    }
+
     #[test]
     fn light_initiated_by_recognizes_an_echo_of_a_hearth_write() {
         let dispatch_id = DispatchId::new();
-        let pending_writes = PendingWrites::default();
-        let request = LightRequest::new(None, None, None, Some(CartesianCoordinate::new(0.5, 0.4)), None, None, None);
-        pending_writes.record(dispatch_id, LIGHT_ID, &request, Instant::now());
+        let confirmed_writes = HashMap::from([(LIGHT_ID.to_string(), dispatch_id)]);
 
         assert_eq!(
-            light_initiated_by(&color_changed(0.5, 0.4), &pending_writes, &store_rx(device())),
+            light_initiated_by(&color_changed(0.5, 0.4), &confirmed_writes, &store_rx(device())),
             InitiatedBy::Hearth(dispatch_id)
         );
     }
@@ -350,7 +405,7 @@ mod tests {
     #[test]
     fn light_initiated_by_recognizes_an_unnoticeable_correction_by_the_device() {
         assert_eq!(
-            light_initiated_by(&color_changed(0.3669, 0.3706), &PendingWrites::default(), &store_rx(device())),
+            light_initiated_by(&color_changed(0.3669, 0.3706), &HashMap::new(), &store_rx(device())),
             InitiatedBy::Device
         );
     }
@@ -358,7 +413,7 @@ mod tests {
     #[test]
     fn light_initiated_by_treats_a_noticeable_change_as_external() {
         assert_eq!(
-            light_initiated_by(&color_changed(0.5, 0.4), &PendingWrites::default(), &store_rx(device())),
+            light_initiated_by(&color_changed(0.5, 0.4), &HashMap::new(), &store_rx(device())),
             InitiatedBy::External
         );
     }
@@ -368,7 +423,7 @@ mod tests {
         let empty_store_rx = watch::channel(StoreSnapshot::default()).1;
 
         assert_eq!(
-            light_initiated_by(&color_changed(0.3669, 0.3706), &PendingWrites::default(), &empty_store_rx),
+            light_initiated_by(&color_changed(0.3669, 0.3706), &HashMap::new(), &empty_store_rx),
             InitiatedBy::External
         );
     }
