@@ -221,6 +221,10 @@ impl HueController {
                 })
         });
 
+        if effect_speed.is_some() && effect.as_deref().is_none_or(|effect| effect == NO_EFFECT) {
+            warn!(device_id = device.id, "✨ Effect speed is ignored, light '{}' plays no effect", device.name);
+        }
+
         let request = LightRequest::new(on, brightness, color_temperature, color, effect, effect_speed, transition);
         Some((light_id.to_string(), request))
     }
@@ -901,6 +905,7 @@ mod tests {
     #[case::start_an_effect_with_a_color_and_speed("no_effect", vec![("effect", Value::String("fire".to_string())), ("color", color(0.2, 0.1)), ("effectSpeed", Value::Number(Number::PositiveInt(30)))], json!({ "effects_v2": { "action": { "effect": "fire", "parameters": { "color": { "xy": { "x": 0.2, "y": 0.1 } }, "speed": 0.3 } } } }))]
     #[case::change_the_speed_of_the_playing_effect("fire", vec![("effectSpeed", Value::Number(Number::PositiveInt(30)))], json!({ "effects_v2": { "action": { "effect": "fire", "parameters": { "speed": 0.3 } } } }))]
     #[case::stop_the_effect_with_a_color("fire", vec![("effect", Value::String("no_effect".to_string())), ("color", color(0.2, 0.1))], json!({ "color": { "xy": { "x": 0.2, "y": 0.1 } }, "effects_v2": { "action": { "effect": "no_effect" } } }))]
+    #[case::ignore_a_speed_when_the_effect_stops("fire", vec![("effect", Value::String("no_effect".to_string())), ("effectSpeed", Value::Number(Number::PositiveInt(30)))], json!({ "effects_v2": { "action": { "effect": "no_effect" } } }))]
     #[case::ignore_an_unsupported_effect("no_effect", vec![("effect", Value::String("prism".to_string()))], json!({}))]
     #[case::ignore_a_speed_without_a_playing_effect("no_effect", vec![("effectSpeed", Value::Number(Number::PositiveInt(30)))], json!({}))]
     #[tokio::test]
